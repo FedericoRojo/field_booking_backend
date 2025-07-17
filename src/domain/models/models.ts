@@ -1,0 +1,138 @@
+// src/models/index.ts
+
+export enum RoleEnum {
+  BASIC = 'BASIC',
+  EMPLOYEE = 'EMPLOYEE',
+  ADMIN = 'ADMIN',
+}
+
+export enum TimeSlotStatusEnum {
+  OPEN = 'OPEN',
+  BOOKED = 'BOOKED',
+  BLOCKED = 'BLOCKED',
+}
+
+export enum ReservationStatusEnum {
+  PENDING = 'PENDING',
+  CONFIRMED = 'CONFIRMED',
+  CANCELLED = 'CANCELLED',
+  NO_SHOW = 'NO_SHOW',
+  ATTENDED = 'ATTENDED',
+}
+
+export enum PaymentStatusEnum {
+  PAID = 'PAID',
+  PENDING = 'PENDING',
+  FAILED = 'FAILED',
+  REFUNDED = 'REFUNDED',
+}
+
+// Interfaces for tables
+export interface Role {
+  id: number;
+  name: RoleEnum;
+}
+
+export interface User {
+  id: number;
+  role_id: number;
+  name: string;
+  phone?: string;
+  email: string;
+  is_reliable: boolean;
+  created_at: string; // ISO timestamp
+}
+
+export interface UserWithLocalAuth extends User {
+  localAuth?: LocalAuth;
+}
+
+export interface AuthProvider {
+  id: number;
+  name: string;
+}
+
+export interface ExternalAuth {
+  id: number;
+  user_id: number;
+  provider_id: number;
+  provider_user_id?: string;
+  created_at: string;
+}
+
+export interface LocalAuth {
+  id: number;
+  user_id: number;
+  password_hash: string;
+  password_salt: string;
+  created_at: string;
+}
+
+
+export interface PricingRule {
+  id: number;
+  field_type_id: number;
+  day_of_week: number;
+  start_time: string; // HH:MM:SS
+  end_time: string;   // HH:MM:SS
+  price_per_slot: number;
+  created_at: string;
+}
+
+export interface FieldType {
+  id: number;
+  name: string;
+  price_per_slot: number;
+  slot_duration_minutes: number;
+}
+
+export interface Field {
+  id: number;
+  name: string;
+  field_type_id: number;
+}
+
+export interface Availability {
+  id: number;
+  field_id: number;
+  employee_id: number;
+  start_datetime: string; // ISO timestamp
+  end_datetime: string;   // ISO timestamp
+  recurring_rule?: string;
+}
+
+export interface TimeSlot {
+  id: number;
+  availability_id: number;
+  start_datetime: string;
+  end_datetime: string;
+  status: TimeSlotStatusEnum;
+}
+
+export interface Reservation {
+  id: number;
+  user_id: number;
+  timeslot_id: number;
+  status: ReservationStatusEnum;
+  created_at: string;
+  cancelled_by_user_id?: number;
+  cancelled_at?: string;
+  attended?: boolean;
+}
+
+export interface PaymentMethod {
+  id: number;
+  name: string;
+  display_name: string;
+  enabled: boolean;
+}
+
+export interface Payment {
+  id: number;
+  reservation_id: number;
+  amount: number;
+  paid_at: string;
+  method_id: number;
+  status: PaymentStatusEnum;
+  external_reference?: string;
+}
