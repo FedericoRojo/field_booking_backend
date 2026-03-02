@@ -2,7 +2,6 @@
 
 export enum RoleEnum {
   BASIC = 'BASIC',
-  EMPLOYEE = 'EMPLOYEE',
   ADMIN = 'ADMIN',
 }
 
@@ -27,52 +26,51 @@ export enum PaymentStatusEnum {
   REFUNDED = 'REFUNDED',
 }
 
-// Interfaces for tables
 export interface Role {
   id: number;
   name: RoleEnum;
 }
 
-export interface User {
-  id: number;
-  role_id: number;
-  name: string;
-  phone?: string;
-  email: string;
-  is_reliable: boolean;
-  created_at: string; // ISO timestamp
-}
+  export interface User {
+    id: number;
+    role_id: RoleEnum;
+    name: string;
+    phone?: string;
+    email: string;
+    is_reliable: boolean;
+    created_at: string; // ISO timestamp
+  }
 
-export interface UserWithLocalAuth extends User {
-  localAuth?: LocalAuth;
-}
+  export interface UserWithLocalAuth extends User {
+    localAuth?: LocalAuth;
+  }
 
-export interface AuthProvider {
-  id: number;
-  name: string;
-}
+  export interface AuthProvider {
+    id: number;
+    name: string;
+  }
 
-export interface ExternalAuth {
-  id: number;
-  user_id: number;
-  provider_id: number;
-  provider_user_id?: string;
-  created_at: string;
-}
+  export interface ExternalAuth {
+    id: number;
+    user_id: number;
+    provider_id: number;
+    provider_user_id?: string;
+    created_at: string;
+  }
 
-export interface LocalAuth {
-  id: number;
-  user_id: number;
-  password_hash: string;
-  password_salt: string;
-  created_at: string;
-}
+  export interface LocalAuth {
+    id: number;
+    user_id: number;
+    password_hash: string;
+    password_salt: string;
+    created_at: string;
+  }
 
 
 export interface PricingRule {
   id: number;
   field_type_id: number;
-  day_of_week: number;
+  day_of_week: number; // 1 (Monday) to 7 (Sunday)
   start_time: string; // HH:MM:SS
   end_time: string;   // HH:MM:SS
   price_per_slot: number;
@@ -96,9 +94,8 @@ export interface Availability {
   id: number;
   field_id: number;
   employee_id: number;
-  start_datetime: string; // ISO timestamp
-  end_datetime: string;   // ISO timestamp
-  recurring_rule?: string;
+  start_datetime: string; 
+  end_datetime: string;   
 }
 
 export interface TimeSlot {
@@ -106,7 +103,12 @@ export interface TimeSlot {
   availability_id: number;
   start_datetime: string;
   end_datetime: string;
-  status: TimeSlotStatusEnum;
+}
+
+export interface TimeSlotWithPrice {
+  startTime: string;
+  endTime: string;
+  price: number;
 }
 
 export interface Reservation {

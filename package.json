@@ -7,7 +7,11 @@
   "type": "commonjs",
   "main": "index.ts",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "dev": "ts-node-dev --respawn --transpile-only src/index.ts",
+    "start": "ts-node index.ts",
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "test:availability": "ts-node-dev --respawn --transpile-only src/scripts/testAvailability.ts",
+    "test:reservation": "ts-node-dev --respawn --transpile-only src/scripts/testReservation.ts"
   },
   "dependencies": {
     "bcrypt": "^6.0.0",

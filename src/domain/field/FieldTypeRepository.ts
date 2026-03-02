@@ -1,6 +1,6 @@
-import {FieldType} from '../../domain/models/models';
+import {FieldType} from '../models/models';
 
-export interface IField {
+export interface IFieldTypeRepository {
     create (fieldType: Omit<FieldType, 'id'>): Promise<FieldType>;
     getById(id: number): Promise<FieldType | null>;
     getAll(): Promise<FieldType[]>;

@@ -3,7 +3,7 @@ import {PassportStatic} from 'passport';
 import fs from 'fs';
 import path from 'path';
 
-const pathToKey       = path.join(__dirname, '../../keys/id_rsa_pub.pem');
+const pathToKey       = path.join(__dirname, '../../../keys/id_rsa_pub.pem');
 const PUB_KEY: string = fs.readFileSync(pathToKey, 'utf8')
 
 export function configureJwtStrategy(passport: PassportStatic){
@@ -18,7 +18,7 @@ export function configureJwtStrategy(passport: PassportStatic){
     passport.use(
         new JwtStrategy(options, async(req, jwt_payload, done) => {
             try{
-                const userService = (req as any).locals.userService;
+                const userService = req.res.locals.services.userService;
                 const user = await userService.getById(jwt_payload.sub)
                 
                 if(user) return done (null, user);

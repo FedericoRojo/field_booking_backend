@@ -1,12 +1,42 @@
+import 'dotenv/config'
 import express from 'express'
-import dotenv from 'dotenv'
 import passport from 'passport'
 import {configurePassport } from './config/passport'
 import authRouter from './presentation/routes/authRouter';
+import availabilityRouter from './presentation/routes/availabilityRouter';
+import fieldRouter from './presentation/routes/fieldRouter';
+import fieldTypeRouter from './presentation/routes/fieldTypeRouter';
+import reservationRouter from './presentation/routes/reservationRouter';
+import timeSlotRouter from './presentation/routes/timeSlotRouter';
+import pricingRuleRouter from './presentation/routes/pricingRuleRouter';
 import { openDbConnection, closeDbConnection } from './middlewares/db'
 import { resolveTenant } from './middlewares/resolveTenant'
 
 const app = express();
+
+const allowedOrigins = process.env.CORS_ORIGIN
+	? process.env.CORS_ORIGIN.split(',').map(origin => origin.trim()).filter(Boolean)
+	: ['http://localhost:3000', 'http://localhost:5173'];
+
+app.use((req, res, next) => {
+	const origin = req.headers.origin;
+
+	if (origin && allowedOrigins.includes(origin)) {
+		res.header('Access-Control-Allow-Origin', origin);
+	}
+
+	res.header('Vary', 'Origin');
+	res.header('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
+	res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Tenant-Id');
+
+	if (req.method === 'OPTIONS') {
+		res.sendStatus(204);
+		return;
+	}
+
+	next();
+});
+
 app.use(express.json());
 
 app.use(resolveTenant);
@@ -17,8 +47,14 @@ configurePassport(passport);
 
 
 app.use('/auth', authRouter);
+app.use('/availability', availabilityRouter);
+app.use('/field', fieldRouter);
+app.use('/field-type', fieldTypeRouter);
+app.use('/reservation', reservationRouter);
+app.use('/timeslot', timeSlotRouter);
+app.use('/pricing-rule', pricingRuleRouter);
 
 app.use(closeDbConnection);
 
-const PORT = process.env.PORT || 3000 
+const PORT = process.env.PORT || 3001 
 app.listen(PORT, () => console.log(`Listening on PORT: ${PORT}`))

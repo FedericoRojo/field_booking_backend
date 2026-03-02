@@ -1,23 +1,12 @@
-import { IField } from './fieldTypeService.js';
-import { fieldServiceSQL } from './fieldTypeServiceSQL.js';
-import { QueryRunner } from '../../infrastructure/db/adapter.js';
+import { IFieldTypeRepository } from '../../domain/field/FieldTypeRepository.js';
+import { FieldType } from '../../domain/models/models.js';
 
-export function fieldServiceFactory(db: QueryRunner): IField {
+export function fieldTypeServiceFactory(repo: IFieldTypeRepository){
     return {
-        getById(id){
-            return fieldServiceSQL.getById(db, id);
-        },
-        getAll() {
-            return fieldServiceSQL.getAll(db);
-        },
-        create(fieldType){
-            return fieldServiceSQL.create(db, fieldType);
-        },
-        update(id, fieldType){
-            return fieldServiceSQL.update(db, id, fieldType);
-        },
-        delete(id){
-            return fieldServiceSQL.delete(db, id);
-        }
+        getById: (id: number): Promise<FieldType | null> => repo.getById(id),
+        getAll:  (): Promise<FieldType[]>           => repo.getAll(),
+        create:  (fieldType: Omit<FieldType, 'id'>): Promise<FieldType>  => repo.create(fieldType),
+        update:  (id: number, fieldType: Partial<FieldType>): Promise<FieldType|null> => repo.update(id, fieldType),
+        delete:  (id: number): Promise<boolean> => repo.delete(id)
     }
 }
