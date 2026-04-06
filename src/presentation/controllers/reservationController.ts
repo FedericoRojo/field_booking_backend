@@ -1,6 +1,14 @@
 import { Request, Response, NextFunction } from 'express';
 import { ServiceLocator } from '../../infrastructure/serviceLocator';
 
+type PricingRuleLike = {
+  field_type_id: number;
+  day_of_week: number;
+  start_time: string;
+  end_time: string;
+  discount_percentage: number;
+};
+
 function isValidTimeHHMM(value: string): boolean {
   return /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
 }
@@ -14,11 +22,9 @@ function getIsoDayOfWeekUTC(date: Date): number {
   return day === 0 ? 7 : day;
 }
 
-function getUtcHHMM(value: string): string {
-  const date = new Date(value);
-  const hh = String(date.getUTCHours()).padStart(2, '0');
-  const mm = String(date.getUTCMinutes()).padStart(2, '0');
-  return `${hh}:${mm}`;
+function combineDateAndTimeUTC(date: Date, hhmm: string): Date {
+  const [hh, mm] = hhmm.split(':').map(Number);
+  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate(), hh, mm, 0, 0));
 }
 
 function enumerateUtcDates(start: Date, end: Date): Date[] {
@@ -29,6 +35,96 @@ function enumerateUtcDates(start: Date, end: Date): Date[] {
     cursor.setUTCDate(cursor.getUTCDate() + 1);
   }
   return dates;
+}
+
+function getIsoDayOfWeekFromDate(date: Date): number {
+  const day = date.getUTCDay();
+  return day === 0 ? 7 : day;
+}
+
+function getUtcTimeHHMMSS(date: Date): string {
+  return `${String(date.getUTCHours()).padStart(2, '0')}:${String(date.getUTCMinutes()).padStart(2, '0')}:${String(date.getUTCSeconds()).padStart(2, '0')}`;
+}
+
+function roundMoney(value: number): number {
+  return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
+function toValidTimestampOrZero(value: unknown): number {
+  const timestamp = new Date(String(value ?? '')).getTime();
+  return Number.isFinite(timestamp) ? timestamp : 0;
+}
+
+function toNumberOrZero(value: unknown): number {
+  const numeric = Number(value);
+  return Number.isFinite(numeric) ? numeric : 0;
+}
+
+function isRowMoreRecent(candidate: any, current: any): boolean {
+  const candidateCreatedAt = toValidTimestampOrZero(candidate?.reservation_created_at);
+  const currentCreatedAt = toValidTimestampOrZero(current?.reservation_created_at);
+
+  if (candidateCreatedAt !== currentCreatedAt) {
+    return candidateCreatedAt > currentCreatedAt;
+  }
+
+  return toNumberOrZero(candidate?.reservation_id) > toNumberOrZero(current?.reservation_id);
+}
+
+function computeFinalPriceFromBase(basePrice: number, startDatetime: Date, pricingRules: PricingRuleLike[]): number {
+  const isoDay = getIsoDayOfWeekFromDate(startDatetime);
+  const hhmmss = getUtcTimeHHMMSS(startDatetime);
+
+  const applicableRule = pricingRules.find(
+    (rule) =>
+      Number(rule.day_of_week) === isoDay &&
+      hhmmss >= rule.start_time &&
+      hhmmss < rule.end_time,
+  );
+
+  const discountPercentage = Number(applicableRule?.discount_percentage ?? 0);
+  const discounted = basePrice * (100 - discountPercentage) / 100;
+  return Math.max(0, roundMoney(discounted));
+}
+
+async function calculateReservationFinalPrice(
+  fieldId: number,
+  startDatetimeIso: string,
+  endDatetimeIso: string,
+  services: {
+    fieldService: any;
+    fieldTypeDurationPriceService: any;
+    pricingRuleService: any;
+  },
+): Promise<number> {
+  const start = new Date(startDatetimeIso);
+  const end = new Date(endDatetimeIso);
+  const durationMinutes = (end.getTime() - start.getTime()) / 60000;
+
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || !Number.isFinite(durationMinutes) || durationMinutes <= 0) {
+    throw new Error('Invalid interval range');
+  }
+
+  const field = await services.fieldService.getById(fieldId);
+  if (!field) {
+    throw new Error('Field not found');
+  }
+
+  const durationPrices = await services.fieldTypeDurationPriceService.getAll(field.field_type_id);
+  const priceForDuration = (durationPrices as any[]).find(
+    (item) => Number(item.slot_duration_minutes) === durationMinutes,
+  );
+
+  if (!priceForDuration) {
+    throw new Error('No price configured for selected duration');
+  }
+
+  const pricingRules = await services.pricingRuleService.getAll();
+  const pricingRulesForFieldType = (pricingRules as PricingRuleLike[]).filter(
+    (rule) => Number(rule.field_type_id) === field.field_type_id,
+  );
+
+  return computeFinalPriceFromBase(Number(priceForDuration.price_per_slot), start, pricingRulesForFieldType);
 }
 
 export const listReservations = async (req: Request, res: Response, next: NextFunction) => {
@@ -62,40 +158,127 @@ export const getAdminSchedule = async (req: Request, res: Response, next: NextFu
       return res.status(400).json({ message: 'Invalid date range' });
     }
 
-    const { reservationService, fieldService } = (res.locals.services as ServiceLocator) as any;
-    const [rows, fields] = await Promise.all([
+    const { reservationService, fieldService, availabilityService } = (res.locals.services as ServiceLocator) as any;
+    const [rows, fields, availabilities] = await Promise.all([
       reservationService.getAdminSchedule(start.toISOString(), end.toISOString()),
       fieldService.getAll(),
+      availabilityService.getAll(),
     ]);
 
-    const timeSlots = rows.map((row: any) => {
-      const base = {
-        id: row.slot_id,
-        availability_id: row.availability_id,
-        start_datetime: row.slot_start_datetime,
-        end_datetime: row.slot_end_datetime,
-        fieldId: row.field_id,
-      };
+    const reservationsByField = new Map<number, any[]>();
+    for (const row of rows as any[]) {
+      const bucket = reservationsByField.get(row.field_id) || [];
+      bucket.push(row);
+      reservationsByField.set(row.field_id, bucket);
+    }
 
-      if (!row.reservation_id) return base;
+    let generatedOpenId = -1;
+    const timeSlots: any[] = [];
 
-      return {
-        ...base,
-        reservation: {
+    const sortedAvailabilities = [...(availabilities as any[])].sort(
+      (left, right) =>
+        new Date(left.start_datetime).getTime() - new Date(right.start_datetime).getTime() ||
+        left.field_id - right.field_id ||
+        left.id - right.id,
+    );
+
+    for (const availability of sortedAvailabilities) {
+      const availabilityStart = new Date(availability.start_datetime);
+      const availabilityEnd = new Date(availability.end_datetime);
+      const windowStart = new Date(Math.max(availabilityStart.getTime(), start.getTime()));
+      const windowEnd = new Date(Math.min(availabilityEnd.getTime(), end.getTime()));
+
+      if (windowEnd <= windowStart) continue;
+
+      const fieldReservationRows = (reservationsByField.get(availability.field_id) || [])
+        .filter((row) => {
+          const rowStart = new Date(row.slot_start_datetime);
+          const rowEnd = new Date(row.slot_end_datetime);
+          return !(rowEnd <= windowStart || rowStart >= windowEnd);
+        });
+
+      // Keep only the latest reservation for each exact interval.
+      const latestByInterval = new Map<string, any>();
+      for (const row of fieldReservationRows) {
+        const intervalKey = `${row.slot_start_datetime}|${row.slot_end_datetime}`;
+        const current = latestByInterval.get(intervalKey);
+        if (!current || isRowMoreRecent(row, current)) {
+          latestByInterval.set(intervalKey, row);
+        }
+      }
+
+      const fieldReservations = Array.from(latestByInterval.values())
+        .sort(
+          (left, right) =>
+            new Date(left.slot_start_datetime).getTime() - new Date(right.slot_start_datetime).getTime() ||
+            new Date(left.slot_end_datetime).getTime() - new Date(right.slot_end_datetime).getTime(),
+        );
+
+      let cursor = windowStart;
+
+      for (const row of fieldReservations) {
+        const rowStart = new Date(row.slot_start_datetime);
+        const rowEnd = new Date(row.slot_end_datetime);
+        const reservationStart = new Date(Math.max(rowStart.getTime(), windowStart.getTime()));
+        const reservationEnd = new Date(Math.min(rowEnd.getTime(), windowEnd.getTime()));
+
+        if (reservationEnd <= reservationStart) continue;
+
+        if (reservationStart > cursor) {
+          timeSlots.push({
+            id: generatedOpenId--,
+            availability_id: availability.id,
+            start_datetime: cursor.toISOString(),
+            end_datetime: reservationStart.toISOString(),
+            fieldId: availability.field_id,
+          });
+        }
+
+        timeSlots.push({
           id: row.reservation_id,
-          user_id: row.reservation_user_id,
-          timeslot_id: row.slot_id,
-          status: row.reservation_status,
-          created_at: row.reservation_created_at,
-          user: {
-            id: row.reservation_user_id,
-            name: row.user_name,
-            phone: row.user_phone,
-            email: row.user_email,
+          availability_id: row.availability_id ?? availability.id,
+          start_datetime: reservationStart.toISOString(),
+          end_datetime: reservationEnd.toISOString(),
+          fieldId: availability.field_id,
+          reservation: {
+            id: row.reservation_id,
+            user_id: row.reservation_user_id,
+            field_id: row.field_id,
+            start_datetime: row.slot_start_datetime,
+            end_datetime: row.slot_end_datetime,
+            final_price: row.reservation_final_price,
+            status: row.reservation_status,
+            created_at: row.reservation_created_at,
+            user: {
+              id: row.reservation_user_id,
+              name: row.user_name,
+              phone: row.user_phone,
+              email: row.user_email,
+            },
           },
-        },
-      };
-    });
+        });
+
+        if (reservationEnd > cursor) {
+          cursor = reservationEnd;
+        }
+      }
+
+      if (cursor < windowEnd) {
+        timeSlots.push({
+          id: generatedOpenId--,
+          availability_id: availability.id,
+          start_datetime: cursor.toISOString(),
+          end_datetime: windowEnd.toISOString(),
+          fieldId: availability.field_id,
+        });
+      }
+    }
+
+    timeSlots.sort(
+      (left, right) =>
+        new Date(left.start_datetime).getTime() - new Date(right.start_datetime).getTime() ||
+        left.fieldId - right.fieldId,
+    );
 
     return res.json({ fields, timeSlots });
   } catch (err) {
@@ -176,11 +359,56 @@ export const createFixedTurns = async (req: Request, res: Response, next: NextFu
       return res.status(400).json({ message: 'Invalid valid_from/valid_until range' });
     }
 
-    const { userService, reservationService, timeSlotService } = (res.locals.services as ServiceLocator) as any;
+    const {
+      userService,
+      reservationService,
+      fieldService,
+      fieldTypeService,
+      fieldTypeDurationPriceService,
+      pricingRuleService,
+    } = (res.locals.services as ServiceLocator) as any;
     const targetUser = await userService.getByEmail(normalizedEmail);
     if (!targetUser) {
       return res.status(404).json({ message: 'User not found' });
     }
+
+    const field = await fieldService.getById(field_id);
+    if (!field) {
+      return res.status(404).json({ message: 'Field not found' });
+    }
+
+    const fieldType = await fieldTypeService.getById(field.field_type_id);
+    if (!fieldType) {
+      return res.status(404).json({ message: 'Field type not found' });
+    }
+
+    const durationPrices = await fieldTypeDurationPriceService.getAll(field.field_type_id);
+    if (!durationPrices || durationPrices.length === 0) {
+      return res.status(400).json({ message: 'No duration prices configured for field type' });
+    }
+
+    const baseDurationMinutes = durationPrices
+      .map((item: any) => Number(item.slot_duration_minutes))
+      .filter((value: number) => Number.isFinite(value) && value > 0)
+      .sort((left: number, right: number) => left - right)[0];
+
+    if (!baseDurationMinutes) {
+      return res.status(400).json({ message: 'Invalid duration prices configured for field type' });
+    }
+
+    const baseDurationPrice = durationPrices.find(
+      (item: any) => Number(item.slot_duration_minutes) === baseDurationMinutes,
+    );
+    if (!baseDurationPrice) {
+      return res.status(400).json({ message: 'No price configured for selected duration' });
+    }
+
+    const pricingRules = (await pricingRuleService.getAll()) as PricingRuleLike[];
+    const pricingRulesForFieldType = pricingRules.filter(
+      (rule) => Number(rule.field_type_id) === field.field_type_id,
+    );
+
+    const durationMs = baseDurationMinutes * 60 * 1000;
 
     const createdReservations: any[] = [];
     const skipped: Array<{ date: string; reason: string }> = [];
@@ -191,28 +419,23 @@ export const createFixedTurns = async (req: Request, res: Response, next: NextFu
       const isoDay = getIsoDayOfWeekUTC(date);
       if (!uniqueDays.includes(isoDay)) continue;
 
-      const dayStart = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate(), 0, 0, 0, 0));
-      const dayEnd = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() + 1, 0, 0, 0, 0));
-
-      const slots = await timeSlotService.getByFieldAndRange(field_id, dayStart.toISOString(), dayEnd.toISOString());
-      const matchingSlot = slots.find((slot: any) => getUtcHHMM(slot.start_datetime) === start_time);
-
       const dateLabel = date.toISOString().slice(0, 10);
 
-      if (!matchingSlot) {
-        skipped.push({ date: dateLabel, reason: 'No timeslot found at selected hour' });
-        continue;
-      }
-
-      if (matchingSlot.status !== 'OPEN') {
-        skipped.push({ date: dateLabel, reason: 'Timeslot not available' });
-        continue;
-      }
+      const startDatetime = combineDateAndTimeUTC(date, start_time);
+      const endDatetime = new Date(startDatetime.getTime() + durationMs);
+      const finalPrice = computeFinalPriceFromBase(
+        Number(baseDurationPrice.price_per_slot),
+        startDatetime,
+        pricingRulesForFieldType,
+      );
 
       try {
         const created = await reservationService.create({
           user_id: targetUser.id,
-          timeslot_id: matchingSlot.id,
+          field_id,
+          start_datetime: startDatetime.toISOString(),
+          end_datetime: endDatetime.toISOString(),
+          final_price: finalPrice,
           status: 'CONFIRMED',
         });
         createdReservations.push(created);
@@ -241,21 +464,83 @@ export const createFixedTurns = async (req: Request, res: Response, next: NextFu
 export const createReservation = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const user = req.user as any;
-    const { reservationService } = (res.locals.services as ServiceLocator) as any;
-    const payload = Object.assign({}, req.body, { user_id: user.id });
+    const { field_id, start_datetime, end_datetime, status } = req.body as {
+      field_id?: number;
+      start_datetime?: string;
+      end_datetime?: string;
+      status?: string;
+    };
+
+    if (!field_id || !start_datetime || !end_datetime) {
+      return res.status(400).json({ message: 'field_id, start_datetime and end_datetime are required' });
+    }
+
+    const start = new Date(start_datetime);
+    const end = new Date(end_datetime);
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start) {
+      return res.status(400).json({ message: 'Invalid interval range' });
+    }
+
+    const { reservationService, fieldService, fieldTypeDurationPriceService, pricingRuleService } = (res.locals.services as ServiceLocator) as any;
+    const finalPrice = await calculateReservationFinalPrice(field_id, start.toISOString(), end.toISOString(), {
+      fieldService,
+      fieldTypeDurationPriceService,
+      pricingRuleService,
+    });
+
+    const payload = {
+      user_id: user.id,
+      field_id,
+      start_datetime: start.toISOString(),
+      end_datetime: end.toISOString(),
+      final_price: finalPrice,
+      status,
+    };
     const created = await reservationService.create(payload);
     return res.status(201).json(created);
   } catch (err) {
     if (err instanceof Error) {
       const expectedMessages = [
-        'TimeSlot not found',
-        'TimeSlot not available',
-        'Cannot reserve a past timeslot',
+        'Field not found',
+        'Interval not available',
+        'Invalid interval range',
+        'Requested interval is outside availability windows',
+        'Cannot reserve a past interval',
+        'No price configured for selected duration',
       ];
       if (expectedMessages.includes(err.message)) {
         return res.status(400).json({ message: err.message });
       }
     }
+    next(err);
+  }
+};
+
+export const getBookedIntervalsByFieldAndRange = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const fieldId = Number(req.query.fieldId);
+    const startUtc = String(req.query.startUtc || '');
+    const endUtc = String(req.query.endUtc || '');
+
+    if (!fieldId || !startUtc || !endUtc) {
+      return res.status(400).json({ message: 'fieldId, startUtc and endUtc are required' });
+    }
+
+    const start = new Date(startUtc);
+    const end = new Date(endUtc);
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start) {
+      return res.status(400).json({ message: 'Invalid date range' });
+    }
+
+    const { reservationService } = (res.locals.services as ServiceLocator) as any;
+    const items = await reservationService.getBookedIntervalsByFieldAndRange(
+      fieldId,
+      start.toISOString(),
+      end.toISOString(),
+    );
+
+    return res.json(items);
+  } catch (err) {
     next(err);
   }
 };

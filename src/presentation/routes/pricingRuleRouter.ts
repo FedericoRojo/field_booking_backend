@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import passport from 'passport';
+import { requireAdmin } from '../../middlewares/authorize';
 import {
   createPricingRule,
   deletePricingRule,
@@ -10,8 +11,8 @@ import {
 const router = Router();
 
 router.get('/', passport.authenticate('jwt', { session: false }), listPricingRules);
-router.post('/', passport.authenticate('jwt', { session: false }), createPricingRule);
-router.put('/:id', passport.authenticate('jwt', { session: false }), updatePricingRule);
-router.delete('/:id', passport.authenticate('jwt', { session: false }), deletePricingRule);
+router.post('/', passport.authenticate('jwt', { session: false }), requireAdmin, createPricingRule);
+router.put('/:id', passport.authenticate('jwt', { session: false }), requireAdmin, updatePricingRule);
+router.delete('/:id', passport.authenticate('jwt', { session: false }), requireAdmin, deletePricingRule);
 
 export default router;

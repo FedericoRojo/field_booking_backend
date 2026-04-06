@@ -6,7 +6,7 @@ type CreatePricingRuleDTO = {
   day_of_week: number;
   start_time: string;
   end_time: string;
-  price_per_slot: number;
+  discount_percentage: number;
 };
 
 type UpdatePricingRuleDTO = Partial<CreatePricingRuleDTO>;
@@ -36,7 +36,7 @@ export const createPricingRule = async (
 ) => {
   try {
     const { pricingRuleService } = (res.locals.services as ServiceLocator) as any;
-    const { field_type_id, day_of_week, start_time, end_time, price_per_slot } = req.body;
+    const { field_type_id, day_of_week, start_time, end_time, discount_percentage } = req.body;
 
     if (!isValidDayOfWeek(day_of_week)) {
       return res.status(400).json({ message: 'day_of_week must be between 1 and 7' });
@@ -46,12 +46,16 @@ export const createPricingRule = async (
       return res.status(400).json({ message: 'Invalid time range' });
     }
 
+    if (typeof discount_percentage !== 'number' || Number.isNaN(discount_percentage) || discount_percentage < 0 || discount_percentage > 100) {
+      return res.status(400).json({ message: 'discount_percentage must be between 0 and 100' });
+    }
+
     const created = await pricingRuleService.create({
       field_type_id,
       day_of_week,
       start_time,
       end_time,
-      price_per_slot,
+      discount_percentage,
     });
 
     return res.status(201).json(created);

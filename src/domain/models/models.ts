@@ -73,15 +73,20 @@ export interface PricingRule {
   day_of_week: number; // 1 (Monday) to 7 (Sunday)
   start_time: string; // HH:MM:SS
   end_time: string;   // HH:MM:SS
-  price_per_slot: number;
+  discount_percentage: number;
   created_at: string;
 }
 
 export interface FieldType {
   id: number;
   name: string;
-  price_per_slot: number;
+}
+
+export interface FieldTypeDurationPrice {
+  id: number;
+  field_type_id: number;
   slot_duration_minutes: number;
+  price_per_slot: number;
 }
 
 export interface Field {
@@ -98,28 +103,26 @@ export interface Availability {
   end_datetime: string;   
 }
 
-export interface TimeSlot {
-  id: number;
-  availability_id: number;
-  start_datetime: string;
-  end_datetime: string;
-}
-
-export interface TimeSlotWithPrice {
-  startTime: string;
-  endTime: string;
-  price: number;
-}
-
 export interface Reservation {
   id: number;
   user_id: number;
-  timeslot_id: number;
+  field_id: number;
+  availability_id: number;
+  start_datetime: string;
+  end_datetime: string;
+  final_price: number;
   status: ReservationStatusEnum;
   created_at: string;
   cancelled_by_user_id?: number;
   cancelled_at?: string;
   attended?: boolean;
+}
+
+export interface BookingIntervalOption {
+  start_datetime: string;
+  end_datetime: string;
+  status: TimeSlotStatusEnum;
+  price: number;
 }
 
 export interface PaymentMethod {

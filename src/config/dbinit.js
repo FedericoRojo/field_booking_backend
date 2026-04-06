@@ -3,7 +3,6 @@ require("dotenv").config();
 
 const SQL = `
 CREATE TYPE role_enum AS ENUM ('BASIC', 'ADMIN');
-CREATE TYPE timeslot_status_enum AS ENUM ('OPEN', 'BOOKED', 'BLOCKED');
 CREATE TYPE reservation_status_enum AS ENUM ('PENDING', 'CONFIRMED', 'CANCELLED', 'NO_SHOW', 'ATTENDED');
 CREATE TYPE payment_status AS ENUM ('PAID', 'PENDING', 'FAILED', 'REFUNDED');
 
@@ -41,9 +40,15 @@ CREATE TABLE "LocalAuth" (
 
 CREATE TABLE "FieldType" (
   id SERIAL PRIMARY KEY,
-  name TEXT NOT NULL,
-  price_per_slot INTEGER NOT NULL,
-  slot_duration_minutes INTEGER NOT NULL
+  name TEXT NOT NULL
+);
+
+CREATE TABLE "FieldTypeDurationPrice" (
+  id SERIAL PRIMARY KEY,
+  field_type_id INTEGER NOT NULL REFERENCES "FieldType"(id) ON DELETE CASCADE,
+  slot_duration_minutes INTEGER NOT NULL CHECK (slot_duration_minutes > 0),
+  price_per_slot NUMERIC(10,2) NOT NULL CHECK (price_per_slot >= 0),
+  UNIQUE (field_type_id, slot_duration_minutes)
 );
 
 CREATE TABLE "PricingRule" (
@@ -52,7 +57,7 @@ CREATE TABLE "PricingRule" (
   day_of_week SMALLINT NOT NULL CHECK (day_of_week BETWEEN 1 AND 7),
   start_time TIME NOT NULL,
   end_time TIME NOT NULL,
-  price_per_slot INTEGER NOT NULL,
+  discount_percentage NUMERIC(5,2) NOT NULL CHECK (discount_percentage >= 0 AND discount_percentage <= 100),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   CHECK (end_time > start_time)
 );
@@ -74,18 +79,14 @@ CREATE TABLE "Availability" (
   CHECK (end_datetime > start_datetime)
 );
 
-CREATE TABLE "TimeSlot" (
-  id               SERIAL PRIMARY KEY,
-  availability_id  INTEGER NOT NULL REFERENCES "Availability"(id) ON DELETE CASCADE,
-  start_datetime   TIMESTAMPTZ NOT NULL,
-  end_datetime     TIMESTAMPTZ NOT NULL,
-  CHECK (end_datetime > start_datetime)
-);
-
 CREATE TABLE "Reservation" (
   id                        SERIAL PRIMARY KEY,
   user_id                   INTEGER NOT NULL REFERENCES "User"(id) ON DELETE CASCADE,
-  timeslot_id               INTEGER NOT NULL REFERENCES "TimeSlot"(id) ON DELETE RESTRICT,
+  field_id                  INTEGER NOT NULL REFERENCES "Field"(id) ON DELETE RESTRICT,
+  availability_id           INTEGER NOT NULL REFERENCES "Availability"(id) ON DELETE RESTRICT,
+  start_datetime            TIMESTAMPTZ NOT NULL,
+  end_datetime              TIMESTAMPTZ NOT NULL,
+  final_price               NUMERIC(10,2) NOT NULL CHECK (final_price >= 0),
   status                    reservation_status_enum NOT NULL DEFAULT 'PENDING',
   created_at                TIMESTAMPTZ NOT NULL DEFAULT now(),
 
@@ -94,7 +95,8 @@ CREATE TABLE "Reservation" (
   cancelled_at              TIMESTAMPTZ,
 
   -- Attendance info
-  attended BOOLEAN
+  attended BOOLEAN,
+  CHECK (end_datetime > start_datetime)
 );
 
 ALTER TABLE "Reservation"
@@ -123,8 +125,7 @@ CREATE TABLE "Payment" (
 
 CREATE INDEX idx_user_email ON "User"(email);
 CREATE INDEX idx_userauth_provider ON "ExternalAuth"(provider_id, provider_user_id);
-CREATE INDEX idx_timeslot_availability ON "TimeSlot"(availability_id);
-CREATE INDEX idx_reservation_timeslot ON "Reservation"(timeslot_id);
+CREATE INDEX idx_reservation_field_interval ON "Reservation"(field_id, start_datetime, end_datetime);
 CREATE INDEX idx_reservation_user ON "Reservation"(user_id);
 `;
 

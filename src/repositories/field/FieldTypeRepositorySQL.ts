@@ -7,9 +7,9 @@ export class FieldTypeRepositorySQL implements IFieldTypeRepository {
 
     async create (fieldType: Omit<FieldType, 'id'>): Promise<FieldType>{
         const result = await this.db.query(
-            `INSERT INTO "FieldType" (name, price_per_slot, slot_duration_minutes) 
-            VALUES ($1, $2, $3) RETURNING *`,
-            [fieldType.name, fieldType.price_per_slot, fieldType.slot_duration_minutes]
+            `INSERT INTO "FieldType" (name) 
+            VALUES ($1) RETURNING *`,
+            [fieldType.name]
         );
         return result.rows[0] || null;
     }
@@ -25,14 +25,12 @@ export class FieldTypeRepositorySQL implements IFieldTypeRepository {
     }
 
     async update(id: number, updates: Partial<FieldType>): Promise<FieldType | null> {
-        const { name, price_per_slot, slot_duration_minutes } = updates;
+        const { name } = updates;
         const result = await this.db.query(
             `UPDATE "FieldType" 
-            SET name = COALESCE($1, name),
-                price_per_slot = COALESCE($2, price_per_slot),
-                slot_duration_minutes = COALESCE($3, slot_duration_minutes)
-            WHERE id = $4 RETURNING *`,
-            [name, price_per_slot, slot_duration_minutes, id]
+            SET name = COALESCE($1, name)
+            WHERE id = $2 RETURNING *`,
+            [name, id]
         );
         return result.rowCount > 0 ? result.rows[0] : null;
     }

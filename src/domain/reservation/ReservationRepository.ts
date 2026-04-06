@@ -1,5 +1,14 @@
 import { Reservation } from '../models/models';
 
+export interface CreateIntervalReservationPayload {
+    user_id: number;
+    field_id: number;
+    start_datetime: string;
+    end_datetime: string;
+    final_price: number;
+    status?: string;
+}
+
 export interface AdminScheduleRow {
     slot_id: number;
     availability_id: number;
@@ -11,6 +20,7 @@ export interface AdminScheduleRow {
     reservation_user_id: number | null;
     reservation_status: string | null;
     reservation_created_at: string | null;
+    reservation_final_price: number | null;
     user_name: string | null;
     user_phone: string | null;
     user_email: string | null;
@@ -18,6 +28,11 @@ export interface AdminScheduleRow {
 
 export interface IReservationRepository {
     create: (payload: Omit<Reservation, 'id' | 'created_at'>) => Promise<Reservation>;
+    createInterval: (payload: CreateIntervalReservationPayload) => Promise<Reservation>;
+    getBookedIntervalsByFieldAndRange: (fieldId: number, startUtc: string, endUtc: string) => Promise<Array<{
+        start_datetime: string;
+        end_datetime: string;
+    }>>;
     getById: (id: number) => Promise<Reservation | null>;
     getAll: () => Promise<Reservation[]>;
     getAllByUser: (userId: number) => Promise<Reservation[]>;

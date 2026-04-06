@@ -6,8 +6,8 @@ import authRouter from './presentation/routes/authRouter';
 import availabilityRouter from './presentation/routes/availabilityRouter';
 import fieldRouter from './presentation/routes/fieldRouter';
 import fieldTypeRouter from './presentation/routes/fieldTypeRouter';
+import fieldTypeDurationPriceRouter from './presentation/routes/fieldTypeDurationPriceRouter';
 import reservationRouter from './presentation/routes/reservationRouter';
-import timeSlotRouter from './presentation/routes/timeSlotRouter';
 import pricingRuleRouter from './presentation/routes/pricingRuleRouter';
 import { openDbConnection, closeDbConnection } from './middlewares/db'
 import { resolveTenant } from './middlewares/resolveTenant'
@@ -50,8 +50,8 @@ app.use('/auth', authRouter);
 app.use('/availability', availabilityRouter);
 app.use('/field', fieldRouter);
 app.use('/field-type', fieldTypeRouter);
+app.use('/field-type-duration-price', fieldTypeDurationPriceRouter);
 app.use('/reservation', reservationRouter);
-app.use('/timeslot', timeSlotRouter);
 app.use('/pricing-rule', pricingRuleRouter);
 
 app.use(closeDbConnection);

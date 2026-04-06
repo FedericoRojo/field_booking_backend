@@ -1,8 +1,10 @@
 import { Router } from 'express';
 import passport from 'passport';
+import { requireAdmin } from '../../middlewares/authorize';
 import {
   listReservations,
   createReservation,
+  getBookedIntervalsByFieldAndRange,
   getAdminSchedule,
   getAdminUserByEmail,
   createFixedTurns,
@@ -14,9 +16,10 @@ import {
 const router = Router();
 
 router.get('/', passport.authenticate('jwt', { session: false }), listReservations);
-router.get('/admin/schedule', passport.authenticate('jwt', { session: false }), getAdminSchedule);
-router.get('/admin/user-by-email', passport.authenticate('jwt', { session: false }), getAdminUserByEmail);
-router.post('/admin/fixed-turns', passport.authenticate('jwt', { session: false }), createFixedTurns);
+router.get('/booked-intervals', passport.authenticate('jwt', { session: false }), getBookedIntervalsByFieldAndRange);
+router.get('/admin/schedule', passport.authenticate('jwt', { session: false }), requireAdmin, getAdminSchedule);
+router.get('/admin/user-by-email', passport.authenticate('jwt', { session: false }), requireAdmin, getAdminUserByEmail);
+router.post('/admin/fixed-turns', passport.authenticate('jwt', { session: false }), requireAdmin, createFixedTurns);
 router.post('/', passport.authenticate('jwt', { session: false }), createReservation);
 router.get('/:id', passport.authenticate('jwt', { session: false }), getReservation);
 router.put('/:id', passport.authenticate('jwt', { session: false }), updateReservation);

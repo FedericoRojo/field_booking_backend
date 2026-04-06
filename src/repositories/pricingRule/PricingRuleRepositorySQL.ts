@@ -7,7 +7,7 @@ export class PricingRuleRepositorySQL implements IPricingRuleRepository {
 
   async create(pricingRule: Omit<PricingRule, 'id' | 'created_at'>): Promise<PricingRule> {
     const result = await this.db.query(
-      `INSERT INTO "PricingRule" (field_type_id, day_of_week, start_time, end_time, price_per_slot)
+      `INSERT INTO "PricingRule" (field_type_id, day_of_week, start_time, end_time, discount_percentage)
        VALUES ($1, $2, $3, $4, $5)
        RETURNING *`,
       [
@@ -15,7 +15,7 @@ export class PricingRuleRepositorySQL implements IPricingRuleRepository {
         pricingRule.day_of_week,
         pricingRule.start_time,
         pricingRule.end_time,
-        pricingRule.price_per_slot,
+        pricingRule.discount_percentage,
       ],
     );
 
@@ -41,7 +41,7 @@ export class PricingRuleRepositorySQL implements IPricingRuleRepository {
            day_of_week = COALESCE($2, day_of_week),
            start_time = COALESCE($3, start_time),
            end_time = COALESCE($4, end_time),
-           price_per_slot = COALESCE($5, price_per_slot)
+           discount_percentage = COALESCE($5, discount_percentage)
        WHERE id = $6
        RETURNING *`,
       [
@@ -49,7 +49,7 @@ export class PricingRuleRepositorySQL implements IPricingRuleRepository {
         updates.day_of_week,
         updates.start_time,
         updates.end_time,
-        updates.price_per_slot,
+        updates.discount_percentage,
         id,
       ],
     );

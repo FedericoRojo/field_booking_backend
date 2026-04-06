@@ -4,14 +4,10 @@ import { ServiceLocator } from '../../infrastructure/serviceLocator';
 
 interface CreateFieldTypeDTO {
   name: string;
-  price_per_slot: number;
-  slot_duration_minutes: number;
 }
 
 interface UpdateFieldTypeDTO {
   name?: string;
-  price_per_slot?: number;
-  slot_duration_minutes?: number;
 }
 
 export const listFieldTypes = async (req: Request, res: Response, next: NextFunction) => {

@@ -106,8 +106,7 @@ export const updateAvailability = async (
     if (err instanceof Error) {
       const expectedMessages = [
         'Availability overlaps with an existing one for this field',
-        'Cannot remove timeslots that have reservations associated',
-        'Field or FieldType not found for provided field_id',
+        'Cannot update availability because it would exclude existing reservations',
       ];
       if (expectedMessages.includes(err.message)) {
         return res.status(400).json({ message: err.message });
@@ -134,7 +133,13 @@ export const deleteAvailability = async (
 
     return res.status(204).send();
   } catch (err) {
-    if (err instanceof Error && err.message === 'Cannot delete availability while there are reservations for its timeslots') {
+    if (
+      err instanceof Error &&
+      (
+        err.message === 'Cannot delete availability while there are reservations in this window' ||
+        err.message === 'Cannot update availability because it would exclude existing reservations'
+      )
+    ) {
       return res.status(400).json({ message: err.message });
     }
     next(err);
