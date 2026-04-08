@@ -6,6 +6,10 @@ import path from 'path';
 const pathToKey = path.join(__dirname, "..", "../keys/id_rsa_priv.pem");
 const PRIV_KEY = fs.readFileSync(pathToKey, "utf8");
 
+function normalizeTenant(input: string): string {
+  return input.trim().toLowerCase().replace(/-/g, '_');
+}
+
 
 export async function validPassword(password: string, hash: string, salt: string) {
   var hashVerify = crypto
@@ -25,11 +29,17 @@ export async function genPassword(password: string) {
   };
 }
 
-export function generateJWT(payload: {id: number}) {
+export function generateJWT(payload: { id: number; tenant: string }) {
   const expiresIn = "1d";
+
+  const tenant = normalizeTenant(payload.tenant || '');
+  if (!tenant) {
+    throw new Error('Missing tenant while generating JWT');
+  }
 
   const jwtPayload = {
     sub: payload.id,
+    tenant,
     iat: Date.now(),
   };
 

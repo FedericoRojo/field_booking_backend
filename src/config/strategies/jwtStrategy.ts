@@ -6,6 +6,10 @@ import path from 'path';
 const pathToKey       = path.join(__dirname, '../../../keys/id_rsa_pub.pem');
 const PUB_KEY: string = fs.readFileSync(pathToKey, 'utf8')
 
+function normalizeTenant(input: unknown): string {
+    return String(input || '').trim().toLowerCase().replace(/-/g, '_');
+}
+
 export function configureJwtStrategy(passport: PassportStatic){
     
     const options: StrategyOptions = {
@@ -18,6 +22,13 @@ export function configureJwtStrategy(passport: PassportStatic){
     passport.use(
         new JwtStrategy(options, async(req, jwt_payload, done) => {
             try{
+                const requestTenant = normalizeTenant(req.res?.locals?.tenant);
+                const tokenTenant = normalizeTenant(jwt_payload?.tenant);
+
+                if (!requestTenant || !tokenTenant || tokenTenant !== requestTenant) {
+                    return done(null, false);
+                }
+
                 const userService = req.res.locals.services.userService;
                 const user = await userService.getById(jwt_payload.sub)
                 

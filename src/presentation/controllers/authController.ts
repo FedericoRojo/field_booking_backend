@@ -1,13 +1,26 @@
 import {RequestHandler} from 'express';
 import {generateJWT, genPassword, validPassword} from '../../utils/jwt';
 
+function getResolvedTenantOrThrow(locals: any): string {
+    const tenant = String(locals?.tenant || '').trim().toLowerCase();
+    if (!tenant) {
+        throw new Error('Missing resolved tenant in request context');
+    }
+    return tenant;
+}
+
 export const callbackGoogle: RequestHandler = async (req, res, next) => {
-    const token = generateJWT({ id: (req.user as any).id })
-    res.json({
-        result: req.user,
-        token: token.token,
-        expiresIn: token.expires,
-    })
+    try {
+        const tenant = getResolvedTenantOrThrow(res.locals);
+        const token = generateJWT({ id: (req.user as any).id, tenant });
+        res.json({
+            result: req.user,
+            token: token.token,
+            expiresIn: token.expires,
+        });
+    } catch (err) {
+        next(err);
+    }
 }
 
 // ── Local register ───────────────────────────────────────────────────
@@ -38,7 +51,8 @@ export const register: RequestHandler = async (req, res, next) => {
         const user = await userService.createWithLocalAuth(name, email, phone, hash, salt);
 
         // Issue JWT
-        const token = generateJWT({ id: user!.id });
+        const tenant = getResolvedTenantOrThrow(res.locals);
+        const token = generateJWT({ id: user!.id, tenant });
 
         res.status(201).json({
             result: user,
@@ -79,7 +93,8 @@ export const login: RequestHandler = async (req, res, next) => {
         }
 
         // Issue JWT
-        const token = generateJWT({ id: user.id });
+        const tenant = getResolvedTenantOrThrow(res.locals);
+        const token = generateJWT({ id: user.id, tenant });
 
         // Strip sensitive auth data from response
         const { localAuth, ...safeUser } = user;

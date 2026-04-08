@@ -1,16 +1,23 @@
-import {Request, Response, NextFunction, RequestHandler} from 'express';
+import { RequestHandler } from 'express';
 import {pool} from '../infrastructure/db';
-import { userServiceFactory } from '../repositories/user/userServiceFactory';
-import { createServiceLocator, ServiceLocator } from '../infrastructure/serviceLocator';
+import { createServiceLocator } from '../infrastructure/serviceLocator';
+
+const TENANT_NAME_REGEX = /^[a-z0-9_]{1,63}$/;
+
+function quotePgIdentifier(identifier: string): string {
+    return `"${identifier.replace(/"/g, '""')}"`;
+}
 
 
 export const openDbConnection: RequestHandler = async (req, res, next) => {
+    const client = await pool.connect();
     try{
-        const tenant = res.locals.tenant;
-        
-        const client = await pool.connect();
+        const tenant = String(res.locals.tenant || '').trim().toLowerCase();
+        if (!TENANT_NAME_REGEX.test(tenant)) {
+            throw new Error('Invalid tenant for database schema resolution');
+        }
 
-        await client.query(`SET search_path TO ${tenant}, public`);
+        await client.query(`SET search_path TO ${quotePgIdentifier(tenant)}, public`);
 
         res.locals.dbClient = client;
         res.locals.services = createServiceLocator(client, 'pg');
@@ -26,6 +33,7 @@ export const openDbConnection: RequestHandler = async (req, res, next) => {
 
         next();
     }catch(err){
+        client.release();
         next(err)
     }
 
