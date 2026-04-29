@@ -1,6 +1,7 @@
 import {Strategy as GoogleStrategy, Profile, VerifyCallback} from 'passport-google-oauth20';
 import {PassportStatic} from 'passport';
 import {Request} from 'express';
+import { normalizeEmail } from '../../utils/identity';
 
 export function configureGoogleStrategy(passport: PassportStatic){
     const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID;
@@ -33,8 +34,9 @@ export function configureGoogleStrategy(passport: PassportStatic){
                     // 2. Check if a user with this email already exists
                     const email = profile.emails?.[0]?.value;
                     if (!email) return done(new Error('Google profile has no email'), false);
+                    const normalizedEmail = normalizeEmail(email);
 
-                    const existingUser = await userService.getByEmail(email);
+                    const existingUser = await userService.getByEmail(normalizedEmail);
                     if (existingUser) {
                         // User exists (e.g. registered via local auth) — link Google account
                         await userService.linkExternalAuth(existingUser.id, 'google', profile.id);
@@ -45,7 +47,7 @@ export function configureGoogleStrategy(passport: PassportStatic){
                     user = await userService.createFromGoogleProfile(
                         profile.id,
                         profile.displayName,
-                        email
+                        normalizedEmail
                     );
 
                     return done(null, user!);

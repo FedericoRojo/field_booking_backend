@@ -7,6 +7,7 @@ export interface CreateIntervalReservationPayload {
     end_datetime: string;
     final_price: number;
     status?: string;
+    source?: 'WEB' | 'WHATSAPP';
 }
 
 export interface AdminScheduleRow {
@@ -19,6 +20,7 @@ export interface AdminScheduleRow {
     reservation_id: number | null;
     reservation_user_id: number | null;
     reservation_status: string | null;
+    reservation_source: 'WEB' | 'WHATSAPP' | null;
     reservation_created_at: string | null;
     reservation_final_price: number | null;
     user_name: string | null;

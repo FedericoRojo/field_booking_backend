@@ -248,6 +248,7 @@ export const getAdminSchedule = async (req: Request, res: Response, next: NextFu
             end_datetime: row.slot_end_datetime,
             final_price: row.reservation_final_price,
             status: row.reservation_status,
+            source: row.reservation_source,
             created_at: row.reservation_created_at,
             user: {
               id: row.reservation_user_id,

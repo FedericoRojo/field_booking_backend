@@ -11,7 +11,9 @@
     "start": "ts-node index.ts",
     "test": "echo \"Error: no test specified\" && exit 1",
     "test:availability": "ts-node-dev --respawn --transpile-only src/scripts/testAvailability.ts",
-    "test:reservation": "ts-node-dev --respawn --transpile-only src/scripts/testReservation.ts"
+    "test:reservation": "ts-node-dev --respawn --transpile-only src/scripts/testReservation.ts",
+    "test:whatsapp-conversation": "node -r ts-node/register/transpile-only src/scripts/testWhatsAppConversationEngine.ts",
+    "test:whatsapp-webhook": "node -r ts-node/register/transpile-only src/scripts/testWhatsAppWebhookIntegration.ts"
   },
   "dependencies": {
     "bcrypt": "^6.0.0",

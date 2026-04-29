@@ -129,8 +129,8 @@ export class ReservationRepositorySQL implements IReservationRepository {
       }
 
       const created = await this.db.query(
-        `INSERT INTO "Reservation" (user_id, field_id, availability_id, start_datetime, end_datetime, final_price, status)
-         VALUES ($1,$2,$3,$4,$5,$6,$7)
+        `INSERT INTO "Reservation" (user_id, field_id, availability_id, start_datetime, end_datetime, final_price, status, source)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
          RETURNING *`,
         [
           payload.user_id,
@@ -140,6 +140,7 @@ export class ReservationRepositorySQL implements IReservationRepository {
           endsAt.toISOString(),
           payload.final_price,
           payload.status || 'CONFIRMED',
+          payload.source || 'WEB',
         ],
       );
 
@@ -196,6 +197,7 @@ export class ReservationRepositorySQL implements IReservationRepository {
           r.id AS reservation_id,
           u.id AS reservation_user_id,
           r.status AS reservation_status,
+          r.source AS reservation_source,
           r.created_at AS reservation_created_at,
           r.final_price AS reservation_final_price,
           u.name AS user_name,

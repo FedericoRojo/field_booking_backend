@@ -10,7 +10,7 @@ CREATE TABLE "User" (
   id            SERIAL PRIMARY KEY,
   role_id       role_enum NOT NULL DEFAULT 'BASIC',
   name          TEXT NOT NULL,
-  phone         VARCHAR(20),
+  phone         VARCHAR(20) CHECK (phone IS NULL OR phone ~ '^[0-9]{8,20}$'),
   email         TEXT UNIQUE NOT NULL,
   is_reliable   BOOLEAN DEFAULT TRUE,
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -25,9 +25,10 @@ CREATE TABLE "ExternalAuth" (
   id               SERIAL PRIMARY KEY,
   user_id          INTEGER NOT NULL REFERENCES "User"(id) ON DELETE CASCADE,
   provider_id      INTEGER NOT NULL REFERENCES "AuthProvider"(id) ON DELETE CASCADE,
-  provider_user_id TEXT,      
+  provider_user_id TEXT NOT NULL,
   created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
-  UNIQUE (user_id, provider_id)
+  UNIQUE (user_id, provider_id),
+  UNIQUE (provider_id, provider_user_id)
 );
 
 CREATE TABLE "LocalAuth" (
@@ -88,6 +89,7 @@ CREATE TABLE "Reservation" (
   end_datetime              TIMESTAMPTZ NOT NULL,
   final_price               NUMERIC(10,2) NOT NULL CHECK (final_price >= 0),
   status                    reservation_status_enum NOT NULL DEFAULT 'PENDING',
+  source                    TEXT NOT NULL DEFAULT 'WEB' CHECK (source IN ('WEB', 'WHATSAPP')),
   created_at                TIMESTAMPTZ NOT NULL DEFAULT now(),
 
   -- Cancellation info
@@ -122,9 +124,32 @@ CREATE TABLE "Payment" (
    external_reference TEXT
 );
 
+CREATE TABLE "WhatsAppConversationSession" (
+  id                        SERIAL PRIMARY KEY,
+  client_phone              VARCHAR(20) NOT NULL CHECK (client_phone ~ '^[0-9]{8,20}$'),
+  state                     TEXT NOT NULL DEFAULT 'IDLE',
+  context                   JSONB NOT NULL DEFAULT '{}'::jsonb,
+  expires_at                TIMESTAMPTZ NOT NULL,
+  last_processed_message_id TEXT,
+  created_at                TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at                TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (client_phone)
+);
+
+CREATE TABLE "WhatsAppInboundMessage" (
+  id           SERIAL PRIMARY KEY,
+  message_id   TEXT NOT NULL UNIQUE,
+  client_phone VARCHAR(20) NOT NULL CHECK (client_phone ~ '^[0-9]{8,20}$'),
+  message_type TEXT,
+  processed_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 
 CREATE INDEX idx_user_email ON "User"(email);
-CREATE INDEX idx_userauth_provider ON "ExternalAuth"(provider_id, provider_user_id);
+CREATE UNIQUE INDEX ux_user_email_lower ON "User"(LOWER(email));
+CREATE UNIQUE INDEX ux_user_phone ON "User"(phone) WHERE phone IS NOT NULL;
+CREATE INDEX idx_whatsapp_session_expires_at ON "WhatsAppConversationSession"(expires_at);
+CREATE INDEX idx_whatsapp_inbound_client_phone ON "WhatsAppInboundMessage"(client_phone);
 CREATE INDEX idx_reservation_field_interval ON "Reservation"(field_id, start_datetime, end_datetime);
 CREATE INDEX idx_reservation_user ON "Reservation"(user_id);
 `;

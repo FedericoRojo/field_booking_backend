@@ -9,6 +9,7 @@ import fieldTypeRouter from './presentation/routes/fieldTypeRouter';
 import fieldTypeDurationPriceRouter from './presentation/routes/fieldTypeDurationPriceRouter';
 import reservationRouter from './presentation/routes/reservationRouter';
 import pricingRuleRouter from './presentation/routes/pricingRuleRouter';
+import whatsappRouter from './presentation/routes/whatsappRouter';
 import { openDbConnection, closeDbConnection } from './middlewares/db'
 import { resolveTenant } from './middlewares/resolveTenant'
 
@@ -37,7 +38,11 @@ app.use((req, res, next) => {
 	next();
 });
 
-app.use(express.json());
+app.use(express.json({
+	verify: (req, _res, buf) => {
+		(req as any).rawBody = Buffer.from(buf);
+	},
+}));
 
 app.use(resolveTenant);
 app.use(openDbConnection);
@@ -53,6 +58,7 @@ app.use('/field-type', fieldTypeRouter);
 app.use('/field-type-duration-price', fieldTypeDurationPriceRouter);
 app.use('/reservation', reservationRouter);
 app.use('/pricing-rule', pricingRuleRouter);
+app.use('/whatsapp', whatsappRouter);
 
 app.use(closeDbConnection);
 

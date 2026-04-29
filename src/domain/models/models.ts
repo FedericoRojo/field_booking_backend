@@ -19,6 +19,11 @@ export enum ReservationStatusEnum {
   ATTENDED = 'ATTENDED',
 }
 
+export enum ReservationSourceEnum {
+  WEB = 'WEB',
+  WHATSAPP = 'WHATSAPP',
+}
+
 export enum PaymentStatusEnum {
   PAID = 'PAID',
   PENDING = 'PENDING',
@@ -112,6 +117,7 @@ export interface Reservation {
   end_datetime: string;
   final_price: number;
   status: ReservationStatusEnum;
+  source?: ReservationSourceEnum;
   created_at: string;
   cancelled_by_user_id?: number;
   cancelled_at?: string;
