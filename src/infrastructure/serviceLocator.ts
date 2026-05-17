@@ -22,6 +22,9 @@ import { pricingRuleServiceFactory } from "../repositories/pricingRule/pricingRu
 import { IWhatsAppConversationRepository } from "../domain/whatsapp/WhatsAppConversationRepository";
 import { WhatsAppConversationRepositorySQL } from "../repositories/whatsapp/WhatsAppConversationRepositorySQL";
 import { whatsappConversationServiceFactory } from "../repositories/whatsapp/whatsappConversationServiceFactory";
+import { PaymentService, paymentServiceFactory } from "../repositories/payment/paymentServiceFactory";
+import { PaymentRepositorySQL } from "../repositories/payment/PaymentRepositorySQL";
+import { MercadoPagoProvider } from "./payment/MercadoPagoProvider";
 
 export type ServiceLocator = {
     userService: IUserRepository
@@ -32,6 +35,7 @@ export type ServiceLocator = {
     reservationService: IReservationRepository
     pricingRuleService: IPricingRuleRepository
   whatsappConversationService: IWhatsAppConversationRepository
+  paymentService: PaymentService
 }
 
 export function createServiceLocator(dbClient: any, kind: 'pg' | 'mongo'): ServiceLocator {
@@ -44,6 +48,9 @@ export function createServiceLocator(dbClient: any, kind: 'pg' | 'mongo'): Servi
     const reservationRepo = new ReservationRepositorySQL(dbClient);
     const pricingRuleRepo = new PricingRuleRepositorySQL(dbClient);
     const whatsappConversationRepo = new WhatsAppConversationRepositorySQL(dbClient);
+    const paymentRepo = new PaymentRepositorySQL(dbClient);
+    const paymentProvider = new MercadoPagoProvider();
+
     return {
       userService: userServiceFactory(userRepo),
       fieldTypeService: fieldTypeServiceFactory(fieldTypeRepo),
@@ -52,7 +59,8 @@ export function createServiceLocator(dbClient: any, kind: 'pg' | 'mongo'): Servi
       availabilityService: availabilityServiceFactory(availabilityRepo),
       reservationService: reservationServiceFactory(reservationRepo),
       pricingRuleService: pricingRuleServiceFactory(pricingRuleRepo),
-      whatsappConversationService: whatsappConversationServiceFactory(whatsappConversationRepo)
+      whatsappConversationService: whatsappConversationServiceFactory(whatsappConversationRepo),
+      paymentService: paymentServiceFactory(paymentRepo, paymentProvider)
     };
   } else{
     throw new Error('Unsupported database kind')

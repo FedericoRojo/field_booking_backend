@@ -10,7 +10,8 @@ import {
   createFixedTurns,
   getReservation,
   updateReservation,
-  deleteReservation
+  deleteReservation,
+  retryPayment
 } from '../controllers/reservationController';
 
 const router = Router();
@@ -22,6 +23,7 @@ router.get('/admin/user-by-email', passport.authenticate('jwt', { session: false
 router.post('/admin/fixed-turns', passport.authenticate('jwt', { session: false }), requireAdmin, createFixedTurns);
 router.post('/', passport.authenticate('jwt', { session: false }), createReservation);
 router.get('/:id', passport.authenticate('jwt', { session: false }), getReservation);
+router.post('/:id/retry-payment', passport.authenticate('jwt', { session: false }), retryPayment);
 router.put('/:id', passport.authenticate('jwt', { session: false }), updateReservation);
 router.delete('/:id', passport.authenticate('jwt', { session: false }), deleteReservation);
 

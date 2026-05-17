@@ -11,6 +11,7 @@ export function reservationServiceFactory(repo: IReservationRepository) {
     getAllByUser: (userId: number) => repo.getAllByUser(userId),
     getAdminSchedule: (startUtc: string, endUtc: string) => repo.getAdminSchedule(startUtc, endUtc),
     update: (id: number, updates: any) => repo.update(id, updates),
-    delete: (id: number) => repo.delete(id)
+    delete: (id: number) => repo.delete(id),
+    cancelStalePendingReservations: (timeoutMinutes: number) => repo.cancelStalePendingReservations(timeoutMinutes)
   };
 }

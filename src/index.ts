@@ -10,6 +10,7 @@ import fieldTypeDurationPriceRouter from './presentation/routes/fieldTypeDuratio
 import reservationRouter from './presentation/routes/reservationRouter';
 import pricingRuleRouter from './presentation/routes/pricingRuleRouter';
 import whatsappRouter from './presentation/routes/whatsappRouter';
+import paymentRouter from './presentation/routes/paymentRouter';
 import { openDbConnection, closeDbConnection } from './middlewares/db'
 import { resolveTenant } from './middlewares/resolveTenant'
 
@@ -59,6 +60,7 @@ app.use('/field-type-duration-price', fieldTypeDurationPriceRouter);
 app.use('/reservation', reservationRouter);
 app.use('/pricing-rule', pricingRuleRouter);
 app.use('/whatsapp', whatsappRouter);
+app.use('/payment', paymentRouter);
 
 app.use(closeDbConnection);
 

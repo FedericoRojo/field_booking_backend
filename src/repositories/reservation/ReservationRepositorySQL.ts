@@ -244,6 +244,20 @@ export class ReservationRepositorySQL implements IReservationRepository {
     const res = await this.db.query('DELETE FROM "Reservation" WHERE id = $1', [id]);
     return res.rowCount > 0;
   }
+
+  async cancelStalePendingReservations(timeoutMinutes: number): Promise<number[]> {
+    const res = await this.db.query(
+      `UPDATE "Reservation"
+       SET status = 'CANCELLED',
+           cancelled_at = now(),
+           cancelled_by_user_id = user_id
+       WHERE status = 'PENDING' 
+         AND created_at < NOW() - INTERVAL '1 minute' * $1
+       RETURNING id`,
+      [timeoutMinutes]
+    );
+    return res.rows.map((r: any) => r.id);
+  }
 }
 
 

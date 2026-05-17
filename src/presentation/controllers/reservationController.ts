@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { ServiceLocator } from '../../infrastructure/serviceLocator';
+import { PaymentMethodId, ReservationStatusEnum, PaymentStatusEnum } from '../../domain/models/models';
 
 type PricingRuleLike = {
   field_type_id: number;
@@ -8,6 +9,16 @@ type PricingRuleLike = {
   end_time: string;
   discount_percentage: number;
 };
+
+/** Domain errors thrown by the service layer that map to HTTP 400. */
+const RESERVATION_DOMAIN_ERRORS = new Set([
+  'Field not found',
+  'Interval not available',
+  'Invalid interval range',
+  'Requested interval is outside availability windows',
+  'Cannot reserve a past interval',
+  'No price configured for selected duration',
+]);
 
 function isValidTimeHHMM(value: string): boolean {
   return /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
@@ -462,14 +473,48 @@ export const createFixedTurns = async (req: Request, res: Response, next: NextFu
   }
 };
 
+/**
+ * Creates a deposit payment record and returns the MercadoPago preference URL.
+ * Returns `undefined` when the reservation is free (finalPrice === 0).
+ */
+async function createDepositPayment(
+  reservationId: number,
+  finalPrice: number,
+  payerEmail: string,
+  paymentService: any,
+): Promise<string | undefined> {
+  if (finalPrice <= 0) return undefined;
+
+  const depositPercentage = Number(process.env.DEPOSIT_PERCENTAGE) || 50;
+  const depositAmount = roundMoney(finalPrice * (depositPercentage / 100));
+
+  const paymentRecord = await paymentService.paymentRepo.createPayment({
+    reservation_id: reservationId,
+    amount: depositAmount,
+    paid_at: null,
+    method_id: PaymentMethodId.ONLINE,
+    status: PaymentStatusEnum.PENDING,
+    external_reference: '',
+  });
+
+  return paymentService.paymentProvider.createPaymentPreference({
+    items: [{
+      title: `Deposit for reservation #${reservationId}`,
+      unit_price: depositAmount,
+      quantity: 1,
+    }],
+    external_reference: paymentRecord.id.toString(),
+    payer_email: payerEmail,
+  });
+}
+
 export const createReservation = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const user = req.user as any;
-    const { field_id, start_datetime, end_datetime, status } = req.body as {
+    const { field_id, start_datetime, end_datetime } = req.body as {
       field_id?: number;
       start_datetime?: string;
       end_datetime?: string;
-      status?: string;
     };
 
     if (!field_id || !start_datetime || !end_datetime) {
@@ -482,36 +527,29 @@ export const createReservation = async (req: Request, res: Response, next: NextF
       return res.status(400).json({ message: 'Invalid interval range' });
     }
 
-    const { reservationService, fieldService, fieldTypeDurationPriceService, pricingRuleService } = (res.locals.services as ServiceLocator) as any;
+    const { reservationService, fieldService, fieldTypeDurationPriceService, pricingRuleService, paymentService } = (res.locals.services as ServiceLocator) as any;
+
     const finalPrice = await calculateReservationFinalPrice(field_id, start.toISOString(), end.toISOString(), {
       fieldService,
       fieldTypeDurationPriceService,
       pricingRuleService,
     });
 
-    const payload = {
+    const created = await reservationService.create({
       user_id: user.id,
       field_id,
       start_datetime: start.toISOString(),
       end_datetime: end.toISOString(),
       final_price: finalPrice,
-      status,
-    };
-    const created = await reservationService.create(payload);
-    return res.status(201).json(created);
+      status: ReservationStatusEnum.PENDING,
+    });
+
+    const preferenceUrl = await createDepositPayment(created.id, finalPrice, user.email, paymentService);
+
+    return res.status(201).json({ ...created, preferenceUrl });
   } catch (err) {
-    if (err instanceof Error) {
-      const expectedMessages = [
-        'Field not found',
-        'Interval not available',
-        'Invalid interval range',
-        'Requested interval is outside availability windows',
-        'Cannot reserve a past interval',
-        'No price configured for selected duration',
-      ];
-      if (expectedMessages.includes(err.message)) {
-        return res.status(400).json({ message: err.message });
-      }
+    if (err instanceof Error && RESERVATION_DOMAIN_ERRORS.has(err.message)) {
+      return res.status(400).json({ message: err.message });
     }
     next(err);
   }
@@ -533,7 +571,16 @@ export const getBookedIntervalsByFieldAndRange = async (req: Request, res: Respo
       return res.status(400).json({ message: 'Invalid date range' });
     }
 
-    const { reservationService } = (res.locals.services as ServiceLocator) as any;
+    const { reservationService, paymentService } = (res.locals.services as ServiceLocator) as any;
+
+    // Clean up stale PENDING reservations before returning availability
+    const timeoutMinutes = Number(process.env.PENDING_RESERVATION_TIMEOUT_MINUTES) || 15;
+    const cancelledIds = await reservationService.cancelStalePendingReservations(timeoutMinutes);
+    if (cancelledIds && cancelledIds.length > 0) {
+      console.log(`Cleaned up stale PENDING reservations: ${cancelledIds.join(', ')}`);
+      await paymentService.paymentRepo.failPendingPaymentsForReservations(cancelledIds);
+    }
+
     const items = await reservationService.getBookedIntervalsByFieldAndRange(
       fieldId,
       start.toISOString(),
@@ -593,6 +640,48 @@ export const deleteReservation = async (req: Request, res: Response, next: NextF
     const deleted = await reservationService.delete(id);
     if (!deleted) return res.status(404).json({ message: 'Reservation not found' });
     return res.status(204).send();
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const retryPayment = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const id = Number(req.params.id);
+    const user = req.user as any;
+    const { reservationService, paymentService } = (res.locals.services as ServiceLocator) as any;
+
+    const reservation = await reservationService.getById(id);
+    if (!reservation) {
+      return res.status(404).json({ message: 'Reservation not found' });
+    }
+
+    if (reservation.user_id !== user.id) {
+      return res.status(403).json({ message: 'Forbidden' });
+    }
+
+    if (reservation.status !== ReservationStatusEnum.PENDING) {
+      return res.status(400).json({ message: 'Only PENDING reservations can have payments retried' });
+    }
+
+    const payments = await paymentService.paymentRepo.getPaymentsByReservationId(id);
+    const pendingPayment = payments.find((p: any) => p.status === PaymentStatusEnum.PENDING);
+
+    if (!pendingPayment) {
+      return res.status(404).json({ message: 'No pending payment record found for this reservation' });
+    }
+
+    const preferenceUrl = await paymentService.paymentProvider.createPaymentPreference({
+      items: [{
+        title: `Deposit for reservation #${reservation.id}`,
+        unit_price: Number(pendingPayment.amount),
+        quantity: 1,
+      }],
+      external_reference: pendingPayment.id.toString(),
+      payer_email: user.email,
+    });
+
+    return res.json({ preferenceUrl });
   } catch (err) {
     next(err);
   }

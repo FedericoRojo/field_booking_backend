@@ -41,4 +41,5 @@ export interface IReservationRepository {
     getAdminSchedule: (startUtc: string, endUtc: string) => Promise<AdminScheduleRow[]>;
     update: (id: number, updates: Partial<Reservation>) => Promise<Reservation | null>;
     delete: (id: number) => Promise<boolean>;
+    cancelStalePendingReservations: (timeoutMinutes: number) => Promise<number[]>;
 }

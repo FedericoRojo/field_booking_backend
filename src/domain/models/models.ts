@@ -31,6 +31,12 @@ export enum PaymentStatusEnum {
   REFUNDED = 'REFUNDED',
 }
 
+/** Numeric IDs for rows in the `payment_methods` table. */
+export enum PaymentMethodId {
+  CASH   = 1, // in-person / cash
+  ONLINE = 2, // MercadoPago
+}
+
 export interface Role {
   id: number;
   name: RoleEnum;
@@ -142,7 +148,7 @@ export interface Payment {
   id: number;
   reservation_id: number;
   amount: number;
-  paid_at: string;
+  paid_at: string | null;
   method_id: number;
   status: PaymentStatusEnum;
   external_reference?: string;

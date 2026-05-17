@@ -116,10 +116,10 @@ CREATE TABLE "PaymentMethod" (
 
 CREATE TABLE "Payment" (
    id              SERIAL PRIMARY KEY,
-  reservation_id  INTEGER NOT NULL UNIQUE REFERENCES "Reservation"(id),
+   reservation_id  INTEGER NOT NULL REFERENCES "Reservation"(id),
    amount          NUMERIC(8,2) NOT NULL,
-   paid_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
-  method_id       INTEGER NOT NULL REFERENCES "PaymentMethod"(id),
+   paid_at         TIMESTAMPTZ,
+   method_id       INTEGER NOT NULL REFERENCES "PaymentMethod"(id),
    status payment_status NOT NULL DEFAULT 'PENDING',  
    external_reference TEXT
 );
@@ -152,6 +152,11 @@ CREATE INDEX idx_whatsapp_session_expires_at ON "WhatsAppConversationSession"(ex
 CREATE INDEX idx_whatsapp_inbound_client_phone ON "WhatsAppInboundMessage"(client_phone);
 CREATE INDEX idx_reservation_field_interval ON "Reservation"(field_id, start_datetime, end_datetime);
 CREATE INDEX idx_reservation_user ON "Reservation"(user_id);
+
+INSERT INTO "PaymentMethod" (id, name, display_name, enabled) VALUES 
+  (1, 'cash', 'Efectivo', true),
+  (2, 'mercadopago', 'Mercado Pago', true)
+ON CONFLICT (id) DO NOTHING;
 `;
 
 async function main() {
