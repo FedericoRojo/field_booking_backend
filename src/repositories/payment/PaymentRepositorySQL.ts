@@ -66,4 +66,12 @@ export class PaymentRepositorySQL implements IPaymentRepository {
     `;
     await this.dbClient.query(query, reservationIds);
   }
+
+  async getPaymentsByReservationIds(reservationIds: number[]): Promise<Payment[]> {
+    if (reservationIds.length === 0) return [];
+    const placeholders = reservationIds.map((_, i) => `$${i + 1}`).join(',');
+    const query = `SELECT * FROM "Payment" WHERE reservation_id IN (${placeholders}) ORDER BY id ASC`;
+    const result = await this.dbClient.query(query, reservationIds);
+    return result.rows;
+  }
 }

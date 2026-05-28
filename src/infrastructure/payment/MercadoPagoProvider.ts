@@ -37,7 +37,7 @@ export class MercadoPagoProvider implements IPaymentProvider {
             failure: `${frontendUrl}/booking-failure`,
           },
           auto_return: 'approved',
-          notification_url: `${backendUrl}/payment/webhook`,
+          notification_url: `${backendUrl}/payment/webhook`
         }
       });
 

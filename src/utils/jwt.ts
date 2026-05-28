@@ -53,3 +53,31 @@ export function generateJWT(payload: { id: number; tenant: string }) {
     expires: expiresIn,
   };
 }
+
+export function generateResetToken(userId: number, email: string, passwordHash: string) {
+  const expiresIn = "15m";
+  
+  const jwtPayload = {
+    sub: userId,
+    email,
+    purpose: 'password_reset',
+  };
+
+  const secret = crypto.createHash('sha256').update(PRIV_KEY + passwordHash).digest('hex');
+
+  const signedToken = jsonwebtoken.sign(jwtPayload, secret, {
+    expiresIn: expiresIn,
+    algorithm: "HS256",
+  });
+
+  return signedToken;
+}
+
+export function verifyResetToken(token: string, passwordHash: string): any {
+  const secret = crypto.createHash('sha256').update(PRIV_KEY + passwordHash).digest('hex');
+  try {
+    return jsonwebtoken.verify(token, secret, { algorithms: ["HS256"] });
+  } catch (err) {
+    return null;
+  }
+}

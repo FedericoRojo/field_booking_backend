@@ -1,5 +1,6 @@
 import {RequestHandler} from 'express';
-import {generateJWT, genPassword, validPassword} from '../../utils/jwt';
+import {generateJWT, genPassword, validPassword, generateResetToken, verifyResetToken} from '../../utils/jwt';
+import { Resend } from 'resend';
 import { normalizeEmail, normalizePhone } from '../../utils/identity';
 
 function getResolvedTenantOrThrow(locals: any): string {
@@ -33,8 +34,6 @@ export const register: RequestHandler = async (req, res, next) => {
     try {
         const { name, email, password, phone } = req.body;
 
-        console.log("Registering user:", { name, email, phone });
-
         if (!name || !email || !password || !phone) {
             res.status(400).json({ error: 'name, email, password and phone are required' });
             return;
@@ -52,46 +51,15 @@ export const register: RequestHandler = async (req, res, next) => {
 
         const userService = res.locals.services.userService;
 
-        // Check for duplicate email
         const existing = await userService.getByEmail(normalizedEmail);
         if (existing) {
             res.status(409).json({ error: 'Email already registered' });
             return;
         }
 
-        // Check for duplicate phone and claim whatsapp-created account when possible
-        const userWithPhone = await userService.getByPhone(normalizedPhone);
         const { hash, salt } = await genPassword(password);
-        let claimedFromPhone = false;
-        let user: any = null;
+        const user = await userService.createWithLocalAuth(name, normalizedEmail, normalizedPhone, hash, salt);
 
-        if (userWithPhone) {
-            const phoneIdentityUser = await userService.getByEmail(userWithPhone.email);
-            if (phoneIdentityUser?.localAuth) {
-                res.status(409).json({ error: 'Phone already registered' });
-                return;
-            }
-
-            user = await userService.claimUserWithLocalAuth(
-                userWithPhone.id,
-                name,
-                normalizedEmail,
-                hash,
-                salt,
-            );
-
-            if (!user) {
-                res.status(404).json({ error: 'Phone-linked user could not be claimed' });
-                return;
-            }
-
-            claimedFromPhone = true;
-        } else {
-            // Create User + LocalAuth
-            user = await userService.createWithLocalAuth(name, normalizedEmail, normalizedPhone, hash, salt);
-        }
-
-        // Issue JWT
         const tenant = getResolvedTenantOrThrow(res.locals);
         const token = generateJWT({ id: user!.id, tenant });
 
@@ -99,7 +67,6 @@ export const register: RequestHandler = async (req, res, next) => {
             result: user,
             token: token.token,
             expiresIn: token.expires,
-            claimedFromPhone,
         });
     } catch (err) {
         if (isUniqueConstraintError(err)) {
@@ -139,11 +106,9 @@ export const login: RequestHandler = async (req, res, next) => {
             return;
         }
 
-        // Issue JWT
         const tenant = getResolvedTenantOrThrow(res.locals);
         const token = generateJWT({ id: user.id, tenant });
 
-        // Strip sensitive auth data from response
         const { localAuth, ...safeUser } = user;
 
         res.json({
@@ -156,41 +121,99 @@ export const login: RequestHandler = async (req, res, next) => {
     }
 };
 
-export const getAccountLinks: RequestHandler = async (req, res, next) => {
+const resend = new Resend(process.env.RESEND_API_KEY || 're_missing_key');
+
+export const forgotPassword: RequestHandler = async (req, res, next) => {
     try {
-        const user = req.user as { id?: number; phone?: string } | undefined;
-        if (!user?.id) {
-            res.status(401).json({ error: 'Authentication required' });
+        const { email } = req.body;
+        if (!email) {
+            res.status(400).json({ error: 'Email is required' });
             return;
         }
 
-        const providers = await res.locals.services.userService.listLinkedAuthProviders(user.id);
+        const normalizedEmail = normalizeEmail(email);
+        const userService = res.locals.services.userService;
 
-        res.json({
-            providers,
+        const user = await userService.getByEmail(normalizedEmail);
+        
+        // We always return a success message to prevent email enumeration
+        if (!user || !user.localAuth) {
+            res.json({ message: 'If that email address is in our database, we will send you an email to reset your password.' });
+            return;
+        }
+
+        const token = generateResetToken(user.id, user.email, user.localAuth.password_hash);
+        
+        const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
+        const resetLink = `${frontendUrl}/reset-password?token=${token}`;
+        const fromEmail = process.env.RESEND_FROM_EMAIL || 'onboarding@resend.dev';
+
+        await resend.emails.send({
+            from: `F5 Turnos <${fromEmail}>`,
+            to: user.email,
+            subject: 'Reset your password',
+            html: `
+                <h2>Password Reset Request</h2>
+                <p>Hello ${user.name},</p>
+                <p>We received a request to reset your password. If you didn't make this request, you can safely ignore this email.</p>
+                <p>Click the link below to reset your password. This link will expire in 15 minutes.</p>
+                <a href="${resetLink}" style="display:inline-block;padding:10px 20px;background-color:#059669;color:white;text-decoration:none;border-radius:8px;font-weight:bold;">Reset Password</a>
+                <p><br>Or copy and paste this link into your browser:</p>
+                <p>${resetLink}</p>
+            `
         });
+
+        res.json({ message: 'If that email address is in our database, we will send you an email to reset your password.' });
     } catch (err) {
         next(err);
     }
 };
 
-export const getAccountLinkStatus: RequestHandler = async (req, res, next) => {
+export const resetPassword: RequestHandler = async (req, res, next) => {
     try {
-        const user = req.user as { id?: number; phone?: string } | undefined;
-        if (!user?.id) {
-            res.status(401).json({ error: 'Authentication required' });
+        const { token, password } = req.body;
+
+        if (!token || !password) {
+            res.status(400).json({ error: 'Token and new password are required' });
             return;
         }
 
-        const providers = await res.locals.services.userService.listLinkedAuthProviders(user.id);
-        const whatsapp = providers.find((item: { provider: string }) => item.provider === 'whatsapp') || null;
+        // We decode the token without verifying first to get the user ID
+        // Note: verifyResetToken does verify, but we need the user's current hash. 
+        // We can use a trick: decode first to get user ID, then fetch user, then verify.
+        // Actually jsonwebtoken.decode doesn't need the secret.
+        const jwt = require('jsonwebtoken');
+        const decoded = jwt.decode(token) as { sub?: number; email?: string; purpose?: string };
 
-        res.json({
-            isWhatsappLinked: Boolean(whatsapp),
-            whatsappIdentity: whatsapp ? whatsapp.provider_user_id : null,
-            phoneMatchesWhatsappIdentity: Boolean(whatsapp && user.phone && user.phone === whatsapp.provider_user_id),
-            linkedProviderCount: providers.length,
-        });
+        if (!decoded || !decoded.sub || decoded.purpose !== 'password_reset') {
+            res.status(400).json({ error: 'Invalid or expired token' });
+            return;
+        }
+
+        const userService = res.locals.services.userService;
+        const user = await userService.getById(decoded.sub);
+        
+        // Ensure user exists and has a local auth
+        const userWithAuth = user ? await userService.getByEmail(user.email) : null;
+
+        if (!userWithAuth || !userWithAuth.localAuth) {
+            res.status(400).json({ error: 'Invalid or expired token' });
+            return;
+        }
+
+        // Now verify properly with the signature checking
+        const verified = verifyResetToken(token, userWithAuth.localAuth.password_hash);
+        if (!verified) {
+            res.status(400).json({ error: 'Invalid or expired token' });
+            return;
+        }
+
+        // Token is valid and signature matches (meaning password hasn't been changed since token was generated)
+        const { hash, salt } = await genPassword(password);
+        
+        await userService.updateLocalPassword(userWithAuth.id, hash, salt);
+
+        res.json({ message: 'Password has been successfully reset' });
     } catch (err) {
         next(err);
     }

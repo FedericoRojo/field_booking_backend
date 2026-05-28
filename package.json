@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "ts-node-dev --respawn --transpile-only src/index.ts",
     "start": "ts-node index.ts",
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "jest",
     "test:availability": "ts-node-dev --respawn --transpile-only src/scripts/testAvailability.ts",
     "test:reservation": "ts-node-dev --respawn --transpile-only src/scripts/testReservation.ts",
     "test:whatsapp-conversation": "node -r ts-node/register/transpile-only src/scripts/testWhatsAppConversationEngine.ts",
@@ -27,11 +27,13 @@
     "passport-google-oauth20": "^2.0.0",
     "passport-jwt": "^4.0.1",
     "passport-local": "^1.0.0",
-    "pg": "^8.16.3"
+    "pg": "^8.16.3",
+    "resend": "^6.12.3"
   },
   "devDependencies": {
     "@types/bcrypt": "^5.0.2",
     "@types/express": "^5.0.3",
+    "@types/jest": "^30.0.0",
     "@types/jsonwebtoken": "^9.0.10",
     "@types/node": "^24.0.13",
     "@types/passport": "^1.0.17",
@@ -40,6 +42,8 @@
     "@types/passport-jwt": "^4.0.1",
     "@types/passport-local": "^1.0.38",
     "@types/pg": "^8.15.4",
+    "jest": "^30.4.2",
+    "ts-jest": "^29.4.9",
     "ts-node-dev": "^2.0.0",
     "typescript": "^5.8.3"
   }

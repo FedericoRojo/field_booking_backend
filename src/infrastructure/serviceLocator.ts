@@ -19,9 +19,6 @@ import { IReservationRepository } from "../domain/reservation/ReservationReposit
 import { IPricingRuleRepository } from "../domain/pricingRule/PricingRuleRepository";
 import { PricingRuleRepositorySQL } from "../repositories/pricingRule/PricingRuleRepositorySQL";
 import { pricingRuleServiceFactory } from "../repositories/pricingRule/pricingRuleServiceFactory";
-import { IWhatsAppConversationRepository } from "../domain/whatsapp/WhatsAppConversationRepository";
-import { WhatsAppConversationRepositorySQL } from "../repositories/whatsapp/WhatsAppConversationRepositorySQL";
-import { whatsappConversationServiceFactory } from "../repositories/whatsapp/whatsappConversationServiceFactory";
 import { PaymentService, paymentServiceFactory } from "../repositories/payment/paymentServiceFactory";
 import { PaymentRepositorySQL } from "../repositories/payment/PaymentRepositorySQL";
 import { MercadoPagoProvider } from "./payment/MercadoPagoProvider";
@@ -34,7 +31,6 @@ export type ServiceLocator = {
     availabilityService: IAvailabilityRepository
     reservationService: IReservationRepository
     pricingRuleService: IPricingRuleRepository
-  whatsappConversationService: IWhatsAppConversationRepository
   paymentService: PaymentService
 }
 
@@ -47,7 +43,6 @@ export function createServiceLocator(dbClient: any, kind: 'pg' | 'mongo'): Servi
     const availabilityRepo = new AvailabilityRepositorySQL(dbClient);
     const reservationRepo = new ReservationRepositorySQL(dbClient);
     const pricingRuleRepo = new PricingRuleRepositorySQL(dbClient);
-    const whatsappConversationRepo = new WhatsAppConversationRepositorySQL(dbClient);
     const paymentRepo = new PaymentRepositorySQL(dbClient);
     const paymentProvider = new MercadoPagoProvider();
 
@@ -59,7 +54,6 @@ export function createServiceLocator(dbClient: any, kind: 'pg' | 'mongo'): Servi
       availabilityService: availabilityServiceFactory(availabilityRepo),
       reservationService: reservationServiceFactory(reservationRepo),
       pricingRuleService: pricingRuleServiceFactory(pricingRuleRepo),
-      whatsappConversationService: whatsappConversationServiceFactory(whatsappConversationRepo),
       paymentService: paymentServiceFactory(paymentRepo, paymentProvider)
     };
   } else{

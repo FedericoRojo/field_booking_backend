@@ -21,7 +21,6 @@ export enum ReservationStatusEnum {
 
 export enum ReservationSourceEnum {
   WEB = 'WEB',
-  WHATSAPP = 'WHATSAPP',
 }
 
 export enum PaymentStatusEnum {
@@ -31,10 +30,9 @@ export enum PaymentStatusEnum {
   REFUNDED = 'REFUNDED',
 }
 
-/** Numeric IDs for rows in the `payment_methods` table. */
 export enum PaymentMethodId {
-  CASH   = 1, // in-person / cash
-  ONLINE = 2, // MercadoPago
+  CASH = 1,
+  ONLINE = 2,
 }
 
 export interface Role {
@@ -42,40 +40,40 @@ export interface Role {
   name: RoleEnum;
 }
 
-  export interface User {
-    id: number;
-    role_id: RoleEnum;
-    name: string;
-    phone?: string;
-    email: string;
-    is_reliable: boolean;
-    created_at: string; // ISO timestamp
-  }
+export interface User {
+  id: number;
+  role_id: RoleEnum;
+  name: string;
+  phone?: string;
+  email: string;
+  is_reliable: boolean;
+  created_at: string; // ISO timestamp
+}
 
-  export interface UserWithLocalAuth extends User {
-    localAuth?: LocalAuth;
-  }
+export interface UserWithLocalAuth extends User {
+  localAuth?: LocalAuth;
+}
 
-  export interface AuthProvider {
-    id: number;
-    name: string;
-  }
+export interface AuthProvider {
+  id: number;
+  name: string;
+}
 
-  export interface ExternalAuth {
-    id: number;
-    user_id: number;
-    provider_id: number;
-    provider_user_id?: string;
-    created_at: string;
-  }
+export interface ExternalAuth {
+  id: number;
+  user_id: number;
+  provider_id: number;
+  provider_user_id?: string;
+  created_at: string;
+}
 
-  export interface LocalAuth {
-    id: number;
-    user_id: number;
-    password_hash: string;
-    password_salt: string;
-    created_at: string;
-  }
+export interface LocalAuth {
+  id: number;
+  user_id: number;
+  password_hash: string;
+  password_salt: string;
+  created_at: string;
+}
 
 
 export interface PricingRule {
@@ -110,8 +108,8 @@ export interface Availability {
   id: number;
   field_id: number;
   employee_id: number;
-  start_datetime: string; 
-  end_datetime: string;   
+  start_datetime: string;
+  end_datetime: string;
 }
 
 export interface Reservation {

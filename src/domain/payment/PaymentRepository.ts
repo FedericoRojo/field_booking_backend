@@ -7,4 +7,5 @@ export interface IPaymentRepository {
   updatePaymentStatus(id: number, status: string, paidAt?: string): Promise<Payment | null>;
   failPendingPaymentsForReservations(reservationIds: number[]): Promise<void>;
   getPaymentMethodById(id: number): Promise<PaymentMethod | null>;
+  getPaymentsByReservationIds(reservationIds: number[]): Promise<Payment[]>;
 }

@@ -1,9 +1,7 @@
 import {User, UserWithLocalAuth} from '../../domain/models/models';
 import { IUserRepository } from '../../domain/user/UserRepository';
 import { QueryRunner } from '../../infrastructure/db/adapter';
-import { buildWhatsAppProvisionalEmail, normalizeEmail, normalizePhone } from '../../utils/identity';
-
-const WHATSAPP_PROVIDER = 'whatsapp';
+import { normalizeEmail, normalizePhone } from '../../utils/identity';
 
 export class UserRepositorySQL implements IUserRepository {
     constructor(private db: QueryRunner){}
@@ -68,9 +66,7 @@ export class UserRepositorySQL implements IUserRepository {
 
     async getByProvider(provider: string, providerUserId: string): Promise<User | null> {
         const normalizedProvider = normalizeEmail(provider);
-        const normalizedProviderUserId = normalizedProvider === WHATSAPP_PROVIDER
-            ? normalizePhone(providerUserId)
-            : String(providerUserId || '').trim();
+        const normalizedProviderUserId = String(providerUserId || '').trim();
 
         if (!normalizedProviderUserId) {
             return null;
@@ -88,9 +84,7 @@ export class UserRepositorySQL implements IUserRepository {
 
     async linkExternalAuth(userId: number, provider: string, providerUserId: string): Promise<void> {
         const normalizedProvider = normalizeEmail(provider);
-        const normalizedProviderUserId = normalizedProvider === WHATSAPP_PROVIDER
-            ? normalizePhone(providerUserId)
-            : String(providerUserId || '').trim();
+        const normalizedProviderUserId = String(providerUserId || '').trim();
 
         if (!normalizedProviderUserId) {
             throw new Error('Provider user id is required to link external auth.');
@@ -125,45 +119,6 @@ export class UserRepositorySQL implements IUserRepository {
         );
     }
 
-    async getOrCreateByWhatsAppIdentity(phone: string, displayName?: string): Promise<User> {
-        const normalizedPhone = normalizePhone(phone);
-
-        const linkedUser = await this.getByProvider(WHATSAPP_PROVIDER, normalizedPhone);
-        if (linkedUser) {
-            return linkedUser;
-        }
-
-        const userByPhone = await this.getByPhone(normalizedPhone);
-        if (userByPhone) {
-            await this.linkExternalAuth(userByPhone.id, WHATSAPP_PROVIDER, normalizedPhone);
-            return userByPhone;
-        }
-
-        const userName = String(displayName || '').trim() || `WhatsApp ${normalizedPhone}`;
-        const provisionalEmail = buildWhatsAppProvisionalEmail(normalizedPhone);
-        const createdUserResult = await this.db.query(
-            `INSERT INTO "User"(role_id, name, email, phone)
-             VALUES ('BASIC', $1, $2, $3)
-             ON CONFLICT (phone)
-             DO UPDATE SET name = "User".name
-             RETURNING *`,
-            [userName, provisionalEmail, normalizedPhone],
-        );
-
-        const createdOrExistingUser = this.mapUser(createdUserResult.rows[0]);
-
-        try {
-            await this.linkExternalAuth(createdOrExistingUser.id, WHATSAPP_PROVIDER, normalizedPhone);
-        } catch (err) {
-            const recovered = await this.getByProvider(WHATSAPP_PROVIDER, normalizedPhone);
-            if (recovered) {
-                return recovered;
-            }
-            throw err;
-        }
-
-        return createdOrExistingUser;
-    }
 
     async claimUserWithLocalAuth(
         userId: number,
@@ -292,5 +247,14 @@ export class UserRepositorySQL implements IUserRepository {
         );
 
         return user;
+    }
+
+    async updateLocalPassword(userId: number, passwordHash: string, passwordSalt: string): Promise<void> {
+        await this.db.query(
+            `UPDATE "LocalAuth"
+             SET password_hash = $1, password_salt = $2
+             WHERE user_id = $3`,
+            [passwordHash, passwordSalt, userId]
+        );
     }
 }

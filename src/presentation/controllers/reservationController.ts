@@ -497,10 +497,12 @@ async function createDepositPayment(
     external_reference: '',
   });
 
+  console.log('paymentRecord.id:', paymentRecord.id.toString());
+
   return paymentService.paymentProvider.createPaymentPreference({
     items: [{
       title: `Deposit for reservation #${reservationId}`,
-      unit_price: depositAmount,
+      unit_price: 10,
       quantity: 1,
     }],
     external_reference: paymentRecord.id.toString(),
