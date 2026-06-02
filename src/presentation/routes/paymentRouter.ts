@@ -9,8 +9,7 @@ import {
 
 const paymentRouter = Router();
 
-// MercadoPago webhook (no auth — called by MercadoPago servers)
-paymentRouter.post('/webhook', handleMercadoPagoWebhook);
+// Webhook handler is mounted globally in src/index.ts before tenant resolution middlewares
 
 // Admin endpoints
 const authenticate = passport.authenticate('jwt', { session: false });

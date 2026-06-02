@@ -22,6 +22,10 @@ import { pricingRuleServiceFactory } from "../repositories/pricingRule/pricingRu
 import { PaymentService, paymentServiceFactory } from "../repositories/payment/paymentServiceFactory";
 import { PaymentRepositorySQL } from "../repositories/payment/PaymentRepositorySQL";
 import { MercadoPagoProvider } from "./payment/MercadoPagoProvider";
+import { ITenantPaymentConfigRepository } from "../domain/tenantPaymentConfig/ITenantPaymentConfigRepository";
+import { TenantPaymentConfigRepositorySQL } from "../repositories/tenantPaymentConfig/TenantPaymentConfigRepositorySQL";
+import { tenantPaymentConfigServiceFactory } from "../repositories/tenantPaymentConfig/tenantPaymentConfigServiceFactory";
+import { TenantPaymentConfig } from "../domain/models/models";
 
 export type ServiceLocator = {
     userService: IUserRepository
@@ -31,10 +35,16 @@ export type ServiceLocator = {
     availabilityService: IAvailabilityRepository
     reservationService: IReservationRepository
     pricingRuleService: IPricingRuleRepository
-  paymentService: PaymentService
+    paymentService: PaymentService
+    tenantPaymentConfigService: ITenantPaymentConfigRepository
 }
 
-export function createServiceLocator(dbClient: any, kind: 'pg' | 'mongo'): ServiceLocator {
+export function createServiceLocator(
+  dbClient: any,
+  kind: 'pg' | 'mongo',
+  tenantPaymentConfig: TenantPaymentConfig | null,
+  tenant: string,
+): ServiceLocator {
   if (kind === 'pg') {
     const userRepo = new UserRepositorySQL(dbClient);
     const fieldTypeRepo = new FieldTypeRepositorySQL(dbClient)
@@ -44,7 +54,17 @@ export function createServiceLocator(dbClient: any, kind: 'pg' | 'mongo'): Servi
     const reservationRepo = new ReservationRepositorySQL(dbClient);
     const pricingRuleRepo = new PricingRuleRepositorySQL(dbClient);
     const paymentRepo = new PaymentRepositorySQL(dbClient);
-    const paymentProvider = new MercadoPagoProvider();
+    const tenantPaymentConfigRepo = new TenantPaymentConfigRepositorySQL(dbClient);
+
+    // Create MercadoPago provider only if the tenant has payment config
+    const paymentProvider = tenantPaymentConfig && tenantPaymentConfig.is_active
+      ? new MercadoPagoProvider({
+          accessToken: tenantPaymentConfig.mp_access_token,
+          frontendUrl: tenantPaymentConfig.frontend_url,
+          backendUrl: tenantPaymentConfig.backend_url,
+          tenant,
+        })
+      : null;
 
     return {
       userService: userServiceFactory(userRepo),
@@ -54,7 +74,8 @@ export function createServiceLocator(dbClient: any, kind: 'pg' | 'mongo'): Servi
       availabilityService: availabilityServiceFactory(availabilityRepo),
       reservationService: reservationServiceFactory(reservationRepo),
       pricingRuleService: pricingRuleServiceFactory(pricingRuleRepo),
-      paymentService: paymentServiceFactory(paymentRepo, paymentProvider)
+      paymentService: paymentServiceFactory(paymentRepo, paymentProvider as any),
+      tenantPaymentConfigService: tenantPaymentConfigServiceFactory(tenantPaymentConfigRepo),
     };
   } else{
     throw new Error('Unsupported database kind')

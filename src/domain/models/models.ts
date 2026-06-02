@@ -21,6 +21,7 @@ export enum ReservationStatusEnum {
 
 export enum ReservationSourceEnum {
   WEB = 'WEB',
+  MANUAL = 'MANUAL',
 }
 
 export enum PaymentStatusEnum {
@@ -28,6 +29,7 @@ export enum PaymentStatusEnum {
   PENDING = 'PENDING',
   FAILED = 'FAILED',
   REFUNDED = 'REFUNDED',
+  CANCELLED = 'CANCELLED',
 }
 
 export enum PaymentMethodId {
@@ -110,11 +112,12 @@ export interface Availability {
   employee_id: number;
   start_datetime: string;
   end_datetime: string;
+  is_deleted?: boolean;
 }
 
 export interface Reservation {
   id: number;
-  user_id: number;
+  user_id?: number | null;
   field_id: number;
   availability_id: number;
   start_datetime: string;
@@ -126,6 +129,13 @@ export interface Reservation {
   cancelled_by_user_id?: number;
   cancelled_at?: string;
   attended?: boolean;
+}
+
+export interface GuestData {
+  id: number;
+  reservation_id: number;
+  name: string;
+  phone: string;
 }
 
 export interface BookingIntervalOption {
@@ -150,4 +160,16 @@ export interface Payment {
   method_id: number;
   status: PaymentStatusEnum;
   external_reference?: string;
+}
+
+export interface TenantPaymentConfig {
+  id: number;
+  mp_access_token: string;       // Encrypted in DB, decrypted at runtime
+  mp_webhook_secret: string;     // Encrypted in DB, decrypted at runtime
+  frontend_url: string;          // Tenant-specific frontend URL (for back_urls)
+  backend_url: string;           // Backend URL (for notification_url)
+  deposit_percentage: number;    // Deposit percentage (default 50)
+  is_active: boolean;            // Whether online payments are enabled
+  created_at: string;
+  updated_at: string;
 }

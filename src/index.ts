@@ -10,6 +10,7 @@ import fieldTypeDurationPriceRouter from './presentation/routes/fieldTypeDuratio
 import reservationRouter from './presentation/routes/reservationRouter';
 import pricingRuleRouter from './presentation/routes/pricingRuleRouter';
 import paymentRouter from './presentation/routes/paymentRouter';
+import tenantPaymentConfigRouter from './presentation/routes/tenantPaymentConfigRouter';
 import { openDbConnection, closeDbConnection } from './middlewares/db'
 import { resolveTenant } from './middlewares/resolveTenant'
 
@@ -44,6 +45,10 @@ app.use(express.json({
 	},
 }));
 
+// MercadoPago webhook explicitly mounted BEFORE tenant resolution middlewares
+import { handleMercadoPagoWebhook } from './presentation/controllers/paymentController';
+app.post('/payment/webhook/:tenant', handleMercadoPagoWebhook);
+
 app.use(resolveTenant);
 app.use(openDbConnection);
 
@@ -59,6 +64,7 @@ app.use('/field-type-duration-price', fieldTypeDurationPriceRouter);
 app.use('/reservation', reservationRouter);
 app.use('/pricing-rule', pricingRuleRouter);
 app.use('/payment', paymentRouter);
+app.use('/tenant-payment-config', tenantPaymentConfigRouter);
 
 app.use(closeDbConnection);
 

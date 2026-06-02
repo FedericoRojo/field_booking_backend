@@ -1,13 +1,43 @@
 import { Reservation } from '../models/models';
 
 export interface CreateIntervalReservationPayload {
-    user_id: number;
+    user_id?: number | null;
     field_id: number;
     start_datetime: string;
     end_datetime: string;
     final_price: number;
     status?: string;
-    source?: 'WEB' | 'WHATSAPP';
+    source?: 'WEB' | 'WHATSAPP' | 'MANUAL';
+}
+
+export interface CreateAdminManualReservationPayload {
+    reservation: {
+        user_id: null;
+        field_id: number;
+        start_datetime: string;
+        end_datetime: string;
+        final_price: number;
+        status: string;
+        source: 'MANUAL';
+    };
+    guestData: {
+        name: string;
+        phone: string;
+    };
+    payments: Array<{
+        amount: number;
+        method_id: number;
+        status: string;
+        paid_at: string | null;
+        external_reference: string;
+    }>;
+}
+
+export interface PaginatedResult<T> {
+    data: T[];
+    total: number;
+    page: number;
+    limit: number;
 }
 
 export interface AdminScheduleRow {
@@ -31,6 +61,8 @@ export interface AdminScheduleRow {
 export interface IReservationRepository {
     create: (payload: Omit<Reservation, 'id' | 'created_at'>) => Promise<Reservation>;
     createInterval: (payload: CreateIntervalReservationPayload) => Promise<Reservation>;
+    createAdminManualReservationTransaction: (payload: CreateAdminManualReservationPayload) => Promise<Reservation>;
+    createBulkAdminManualReservationsTransaction: (payloads: CreateAdminManualReservationPayload[]) => Promise<Reservation[]>;
     getBookedIntervalsByFieldAndRange: (fieldId: number, startUtc: string, endUtc: string) => Promise<Array<{
         start_datetime: string;
         end_datetime: string;
@@ -38,6 +70,7 @@ export interface IReservationRepository {
     getById: (id: number) => Promise<Reservation | null>;
     getAll: () => Promise<Reservation[]>;
     getAllByUser: (userId: number) => Promise<Reservation[]>;
+    getAllByUserPaginated: (userId: number, page: number, limit: number) => Promise<PaginatedResult<Reservation>>;
     getAdminSchedule: (startUtc: string, endUtc: string) => Promise<AdminScheduleRow[]>;
     update: (id: number, updates: Partial<Reservation>) => Promise<Reservation | null>;
     delete: (id: number) => Promise<boolean>;

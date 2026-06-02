@@ -4,7 +4,7 @@ require("dotenv").config();
 const SQL = `
 CREATE TYPE role_enum AS ENUM ('BASIC', 'ADMIN');
 CREATE TYPE reservation_status_enum AS ENUM ('PENDING', 'CONFIRMED', 'CANCELLED', 'NO_SHOW', 'ATTENDED');
-CREATE TYPE payment_status AS ENUM ('PAID', 'PENDING', 'FAILED', 'REFUNDED');
+CREATE TYPE payment_status AS ENUM ('PAID', 'PENDING', 'FAILED', 'REFUNDED', 'CANCELLED');
 
 CREATE TABLE "User" (
   id            SERIAL PRIMARY KEY,
@@ -77,19 +77,20 @@ CREATE TABLE "Availability" (
   start_datetime   TIMESTAMPTZ NOT NULL,
   end_datetime     TIMESTAMPTZ NOT NULL,
   recurring_rule   TEXT,
+  is_deleted       BOOLEAN NOT NULL DEFAULT false,
   CHECK (end_datetime > start_datetime)
 );
 
 CREATE TABLE "Reservation" (
   id                        SERIAL PRIMARY KEY,
-  user_id                   INTEGER NOT NULL REFERENCES "User"(id) ON DELETE CASCADE,
+  user_id                   INTEGER REFERENCES "User"(id) ON DELETE CASCADE,
   field_id                  INTEGER NOT NULL REFERENCES "Field"(id) ON DELETE RESTRICT,
   availability_id           INTEGER NOT NULL REFERENCES "Availability"(id) ON DELETE RESTRICT,
   start_datetime            TIMESTAMPTZ NOT NULL,
   end_datetime              TIMESTAMPTZ NOT NULL,
   final_price               NUMERIC(10,2) NOT NULL CHECK (final_price >= 0),
   status                    reservation_status_enum NOT NULL DEFAULT 'PENDING',
-  source                    TEXT NOT NULL DEFAULT 'WEB' CHECK (source IN ('WEB', 'WHATSAPP')),
+  source                    TEXT NOT NULL DEFAULT 'WEB' CHECK (source IN ('WEB', 'WHATSAPP', 'MANUAL')),
   created_at                TIMESTAMPTZ NOT NULL DEFAULT now(),
 
   -- Cancellation info
@@ -106,6 +107,24 @@ ALTER TABLE "Reservation"
   CHECK ((status = 'CANCELLED' AND cancelled_by_user_id IS NOT NULL AND cancelled_at IS NOT NULL)
      OR (status != 'CANCELLED' AND cancelled_by_user_id IS NULL AND cancelled_at IS NULL));
 
+CREATE TABLE "GuestData" (
+  id               SERIAL PRIMARY KEY,
+  reservation_id   INTEGER NOT NULL UNIQUE REFERENCES "Reservation"(id) ON DELETE CASCADE,
+  name             TEXT NOT NULL,
+  phone            VARCHAR(20) NOT NULL CHECK (phone ~ '^[0-9]{8,20}$')
+);
+
+CREATE TABLE "TenantPaymentConfig" (
+  id                  SERIAL PRIMARY KEY,
+  mp_access_token     TEXT NOT NULL,
+  mp_webhook_secret   TEXT NOT NULL DEFAULT '',
+  frontend_url        TEXT NOT NULL DEFAULT 'http://localhost:5173',
+  backend_url         TEXT NOT NULL DEFAULT 'http://localhost:3001',
+  deposit_percentage  NUMERIC(5,2) NOT NULL DEFAULT 50,
+  is_active           BOOLEAN NOT NULL DEFAULT false,
+  created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
 
 CREATE TABLE "PaymentMethod" (
   id SERIAL PRIMARY KEY,
@@ -165,10 +184,20 @@ async function main() {
         connectionString: `postgresql://${process.env.DB_USER}:${process.env.DB_PASSWORD}@${process.env.DB_HOST}:${process.env.DB_PORT}/${process.env.DB_DATABASE}`,
     });
     await client.connect();
-    await client.query(SQL);
-    await client.end();
-    console.log("Database initialized successfully!");
-}
 
+    // 1. Resolve tenant from .env or default to localhost
+    const tenant = process.env.DEFAULT_TENANT || 'localhost';
+    console.log(`Setting up schema for tenant: "${tenant}"`);
+
+    // 2. Create schema and set search path
+    await client.query(`CREATE SCHEMA IF NOT EXISTS "${tenant}"`);
+    await client.query(`SET search_path TO "${tenant}", public`);
+
+    // 3. Execute all DDL inside the tenant's schema
+    await client.query(SQL);
+    
+    await client.end();
+    console.log(`Database initialized successfully for tenant "${tenant}"!`);
+}
 
 main();

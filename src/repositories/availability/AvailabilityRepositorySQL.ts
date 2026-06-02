@@ -29,6 +29,7 @@ export class AvailabilityRepositorySQL implements IAvailabilityRepository {
                  SELECT 1
                  FROM "Availability" a
                  WHERE a.field_id = r.field_id
+                   AND a.is_deleted = false
                    AND r.start_datetime >= a.start_datetime
                    AND r.end_datetime <= a.end_datetime
                )
@@ -121,6 +122,7 @@ export class AvailabilityRepositorySQL implements IAvailabilityRepository {
             `SELECT id, field_id, employee_id, start_datetime, end_datetime
              FROM "Availability"
              WHERE field_id = $1
+               AND is_deleted = false
              ORDER BY start_datetime ASC, end_datetime ASC, id ASC
              FOR UPDATE`,
             [fieldId],
@@ -191,6 +193,7 @@ export class AvailabilityRepositorySQL implements IAvailabilityRepository {
         const overlapQuery = `
             SELECT 1 FROM "Availability"
             WHERE field_id = $1
+            AND is_deleted = false
             AND NOT (
                 end_datetime <= $2 OR start_datetime >= $3
             )
@@ -226,6 +229,7 @@ export class AvailabilityRepositorySQL implements IAvailabilityRepository {
                 `SELECT *
                  FROM "Availability"
                  WHERE field_id = $1
+                   AND is_deleted = false
                    AND start_datetime <= $2::timestamptz
                    AND end_datetime >= $3::timestamptz
                  ORDER BY start_datetime ASC
@@ -244,12 +248,12 @@ export class AvailabilityRepositorySQL implements IAvailabilityRepository {
     }
 
     async getById(id: number): Promise<Availability | null> {
-        const result = await this.db.query('SELECT * FROM "Availability" WHERE id = $1', [id]);
+        const result = await this.db.query('SELECT * FROM "Availability" WHERE id = $1 AND is_deleted = false', [id]);
         return result.rowCount > 0 ? result.rows[0] : null;
     }
 
     async getAll(options?: { page?: number; pageSize?: number }): Promise<Availability[]> {
-        let query = 'SELECT * FROM "Availability"';
+        let query = 'SELECT * FROM "Availability" WHERE is_deleted = false';
         const params: any[] = [];
         if (options?.page !== undefined && options?.pageSize !== undefined) {
             query += ' LIMIT $1 OFFSET $2';
@@ -270,6 +274,7 @@ export class AvailabilityRepositorySQL implements IAvailabilityRepository {
                         SELECT 1 FROM "Availability"
             WHERE field_id = $1
               AND id <> $2
+              AND is_deleted = false
               AND NOT (
                 end_datetime <= $3 OR start_datetime >= $4
               )
@@ -312,6 +317,7 @@ export class AvailabilityRepositorySQL implements IAvailabilityRepository {
                 `SELECT *
                  FROM "Availability"
                  WHERE field_id = $1
+                   AND is_deleted = false
                    AND start_datetime <= $2::timestamptz
                    AND end_datetime >= $3::timestamptz
                  ORDER BY start_datetime ASC
@@ -337,6 +343,7 @@ export class AvailabilityRepositorySQL implements IAvailabilityRepository {
                 `SELECT *
                  FROM "Availability"
                  WHERE id = $1
+                   AND is_deleted = false
                  FOR UPDATE`,
                 [id],
             );
@@ -348,7 +355,7 @@ export class AvailabilityRepositorySQL implements IAvailabilityRepository {
 
             const availability = current.rows[0] as Availability;
 
-            const result = await this.db.query('DELETE FROM "Availability" WHERE id = $1', [id]);
+            const result = await this.db.query('UPDATE "Availability" SET is_deleted = true WHERE id = $1', [id]);
 
             await this.mergeContiguousForField(availability.field_id);
             await this.validateReservationsCovered(availability.field_id);

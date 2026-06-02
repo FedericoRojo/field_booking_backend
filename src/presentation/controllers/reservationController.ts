@@ -1,6 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { ServiceLocator } from '../../infrastructure/serviceLocator';
-import { PaymentMethodId, ReservationStatusEnum, PaymentStatusEnum } from '../../domain/models/models';
+import { PaymentMethodId, ReservationStatusEnum, PaymentStatusEnum, ReservationSourceEnum } from '../../domain/models/models';
 
 type PricingRuleLike = {
   field_type_id: number;
@@ -142,10 +142,16 @@ export const listReservations = async (req: Request, res: Response, next: NextFu
   try {
     const user = req.user as any;
     const { reservationService } = (res.locals.services as ServiceLocator) as any;
-    const items = user.role_id === 'ADMIN'
-      ? await reservationService.getAll()
-      : await reservationService.getAllByUser(user.id);
-    return res.json(items);
+
+    if (user.role_id === 'ADMIN') {
+      const items = await reservationService.getAll();
+      return res.json(items);
+    }
+
+    const page = Math.max(1, parseInt(req.query.page as string, 10) || 1);
+    const limit = Math.min(50, Math.max(1, parseInt(req.query.limit as string, 10) || 5));
+    const result = await reservationService.getAllByUserPaginated(user.id, page, limit);
+    return res.json(result);
   } catch (err) {
     next(err);
   }
@@ -203,6 +209,7 @@ export const getAdminSchedule = async (req: Request, res: Response, next: NextFu
 
       const fieldReservationRows = (reservationsByField.get(availability.field_id) || [])
         .filter((row) => {
+          if (row.reservation_status === 'CANCELLED') return false;
           const rowStart = new Date(row.slot_start_datetime);
           const rowEnd = new Date(row.slot_end_datetime);
           return !(rowEnd <= windowStart || rowStart >= windowEnd);
@@ -482,10 +489,16 @@ async function createDepositPayment(
   finalPrice: number,
   payerEmail: string,
   paymentService: any,
+  tenantPaymentConfigService: any,
 ): Promise<string | undefined> {
   if (finalPrice <= 0) return undefined;
 
-  const depositPercentage = Number(process.env.DEPOSIT_PERCENTAGE) || 50;
+  if (!paymentService.paymentProvider) {
+    throw new Error('Online payments are not configured for this tenant');
+  }
+
+  const config = await tenantPaymentConfigService.getConfig();
+  const depositPercentage = config?.deposit_percentage ? Number(config.deposit_percentage) : 50;
   const depositAmount = roundMoney(finalPrice * (depositPercentage / 100));
 
   const paymentRecord = await paymentService.paymentRepo.createPayment({
@@ -497,12 +510,10 @@ async function createDepositPayment(
     external_reference: '',
   });
 
-  console.log('paymentRecord.id:', paymentRecord.id.toString());
-
   return paymentService.paymentProvider.createPaymentPreference({
     items: [{
       title: `Deposit for reservation #${reservationId}`,
-      unit_price: 10,
+      unit_price: depositAmount,
       quantity: 1,
     }],
     external_reference: paymentRecord.id.toString(),
@@ -529,7 +540,11 @@ export const createReservation = async (req: Request, res: Response, next: NextF
       return res.status(400).json({ message: 'Invalid interval range' });
     }
 
-    const { reservationService, fieldService, fieldTypeDurationPriceService, pricingRuleService, paymentService } = (res.locals.services as ServiceLocator) as any;
+    const { reservationService, fieldService, fieldTypeDurationPriceService, pricingRuleService, paymentService, tenantPaymentConfigService } = (res.locals.services as ServiceLocator) as any;
+
+    if (!paymentService.paymentProvider) {
+      return res.status(503).json({ message: 'Online payments are not configured for this tenant' });
+    }
 
     const finalPrice = await calculateReservationFinalPrice(field_id, start.toISOString(), end.toISOString(), {
       fieldService,
@@ -546,12 +561,191 @@ export const createReservation = async (req: Request, res: Response, next: NextF
       status: ReservationStatusEnum.PENDING,
     });
 
-    const preferenceUrl = await createDepositPayment(created.id, finalPrice, user.email, paymentService);
+    const preferenceUrl = await createDepositPayment(created.id, finalPrice, user.email, paymentService, tenantPaymentConfigService);
 
     return res.status(201).json({ ...created, preferenceUrl });
   } catch (err) {
     if (err instanceof Error && RESERVATION_DOMAIN_ERRORS.has(err.message)) {
       return res.status(400).json({ message: err.message });
+    }
+    next(err);
+  }
+};
+
+export const createAdminReservation = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { field_id, start_datetime, end_datetime, guest_name, guest_phone } = req.body as {
+      field_id?: number;
+      start_datetime?: string;
+      end_datetime?: string;
+      guest_name?: string;
+      guest_phone?: string;
+    };
+
+    if (!field_id || !start_datetime || !end_datetime || !guest_name || !guest_phone) {
+      return res.status(400).json({ message: 'field_id, start_datetime, end_datetime, guest_name and guest_phone are required' });
+    }
+
+    const start = new Date(start_datetime);
+    const end = new Date(end_datetime);
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start) {
+      return res.status(400).json({ message: 'Invalid interval range' });
+    }
+
+    const { 
+      reservationService, 
+      fieldService, 
+      fieldTypeDurationPriceService, 
+      pricingRuleService, 
+      tenantPaymentConfigService
+    } = (res.locals.services as ServiceLocator) as any;
+
+    const finalPrice = await calculateReservationFinalPrice(field_id, start.toISOString(), end.toISOString(), {
+      fieldService,
+      fieldTypeDurationPriceService,
+      pricingRuleService,
+    });
+
+    const paymentConfig = await tenantPaymentConfigService.getConfig();
+    const depositPercentage = paymentConfig?.deposit_percentage ? Number(paymentConfig.deposit_percentage) : 50; 
+    
+    const downPaymentAmount = roundMoney((finalPrice * depositPercentage) / 100);
+    const remainingAmount = roundMoney(finalPrice - downPaymentAmount);
+
+    const createdReservation = await reservationService.createAdminManualReservationTransaction({
+      reservation: {
+        user_id: null,
+        field_id,
+        start_datetime: start.toISOString(),
+        end_datetime: end.toISOString(),
+        final_price: finalPrice,
+        status: ReservationStatusEnum.CONFIRMED,
+        source: ReservationSourceEnum.MANUAL
+      },
+      guestData: {
+        name: guest_name,
+        phone: guest_phone
+      },
+      payments: [
+        {
+          amount: downPaymentAmount,
+          method_id: PaymentMethodId.CASH,
+          status: PaymentStatusEnum.PENDING,
+          paid_at: null,
+          external_reference: ''
+        },
+        {
+          amount: remainingAmount,
+          method_id: PaymentMethodId.CASH,
+          status: PaymentStatusEnum.PENDING,
+          paid_at: null,
+          external_reference: ''
+        }
+      ]
+    });
+
+    return res.status(201).json(createdReservation);
+  } catch (err) {
+    if (err instanceof Error && RESERVATION_DOMAIN_ERRORS.has(err.message)) {
+      return res.status(400).json({ message: err.message });
+    }
+    next(err);
+  }
+};
+
+export const createFixedAdminReservation = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { field_id, start_datetime, end_datetime, guest_name, guest_phone, weeks } = req.body as {
+      field_id?: number;
+      start_datetime?: string;
+      end_datetime?: string;
+      guest_name?: string;
+      guest_phone?: string;
+      weeks?: number;
+    };
+
+    if (!field_id || !start_datetime || !end_datetime || !guest_name || !guest_phone || !weeks) {
+      return res.status(400).json({ message: 'field_id, start_datetime, end_datetime, guest_name, guest_phone and weeks are required' });
+    }
+
+    if (weeks < 1 || weeks > 4) {
+      return res.status(400).json({ message: 'weeks must be between 1 and 4' });
+    }
+
+    const { 
+      reservationService, 
+      fieldService, 
+      fieldTypeDurationPriceService, 
+      pricingRuleService, 
+      tenantPaymentConfigService
+    } = (res.locals.services as ServiceLocator) as any;
+
+    const paymentConfig = await tenantPaymentConfigService.getConfig();
+    const depositPercentage = paymentConfig?.deposit_percentage ? Number(paymentConfig.deposit_percentage) : 50; 
+
+    const payloads: any[] = [];
+    
+    // Generate dates for each week
+    for (let i = 0; i < weeks; i++) {
+      const start = new Date(start_datetime);
+      start.setUTCDate(start.getUTCDate() + (i * 7));
+      const end = new Date(end_datetime);
+      end.setUTCDate(end.getUTCDate() + (i * 7));
+
+      if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start) {
+        return res.status(400).json({ message: 'Invalid interval range' });
+      }
+
+      const finalPrice = await calculateReservationFinalPrice(field_id, start.toISOString(), end.toISOString(), {
+        fieldService,
+        fieldTypeDurationPriceService,
+        pricingRuleService,
+      });
+
+      const downPaymentAmount = roundMoney((finalPrice * depositPercentage) / 100);
+      const remainingAmount = roundMoney(finalPrice - downPaymentAmount);
+
+      payloads.push({
+        reservation: {
+          user_id: null,
+          field_id,
+          start_datetime: start.toISOString(),
+          end_datetime: end.toISOString(),
+          final_price: finalPrice,
+          status: ReservationStatusEnum.CONFIRMED,
+          source: ReservationSourceEnum.MANUAL
+        },
+        guestData: {
+          name: guest_name,
+          phone: guest_phone
+        },
+        payments: [
+          {
+            amount: downPaymentAmount,
+            method_id: PaymentMethodId.CASH,
+            status: PaymentStatusEnum.PENDING,
+            paid_at: null,
+            external_reference: ''
+          },
+          {
+            amount: remainingAmount,
+            method_id: PaymentMethodId.CASH,
+            status: PaymentStatusEnum.PENDING,
+            paid_at: null,
+            external_reference: ''
+          }
+        ]
+      });
+    }
+
+    const createdReservations = await reservationService.createBulkAdminManualReservationsTransaction(payloads);
+
+    return res.status(201).json(createdReservations);
+  } catch (err) {
+    if (err instanceof Error) {
+      if (RESERVATION_DOMAIN_ERRORS.has(err.message) || err.message.includes('Interval not available') || err.message.includes('outside availability windows')) {
+        return res.status(400).json({ message: err.message });
+      }
     }
     next(err);
   }
@@ -629,6 +823,22 @@ export const updateReservation = async (req: Request, res: Response, next: NextF
 
     const updated = await reservationService.update(id, updates);
     if (!updated) return res.status(404).json({ message: 'Reservation not found' });
+
+    if (updates.status === 'CANCELLED' || updates.status === 'NO_SHOW') {
+      const { paymentService } = (res.locals.services as ServiceLocator) as any;
+      const payments = await paymentService.paymentRepo.getPaymentsByReservationId(id);
+      
+      for (const payment of payments) {
+        if (payment.status === PaymentStatusEnum.PENDING) {
+          await paymentService.paymentRepo.updatePaymentStatus(
+            payment.id,
+            PaymentStatusEnum.CANCELLED,
+            null
+          );
+        }
+      }
+    }
+
     return res.json(updated);
   } catch (err) {
     next(err);
@@ -652,6 +862,10 @@ export const retryPayment = async (req: Request, res: Response, next: NextFuncti
     const id = Number(req.params.id);
     const user = req.user as any;
     const { reservationService, paymentService } = (res.locals.services as ServiceLocator) as any;
+
+    if (!paymentService.paymentProvider) {
+      return res.status(503).json({ message: 'Online payments are not configured for this tenant' });
+    }
 
     const reservation = await reservationService.getById(id);
     if (!reservation) {

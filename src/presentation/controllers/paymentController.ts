@@ -1,64 +1,40 @@
 import { Request, Response, NextFunction } from 'express';
-import crypto from 'crypto';
 import { ServiceLocator } from '../../infrastructure/serviceLocator';
 import { PaymentMethodId, PaymentStatusEnum, ReservationStatusEnum } from '../../domain/models/models';
+import { pool } from '../../infrastructure/db';
+import { MercadoPagoProvider } from '../../infrastructure/payment/MercadoPagoProvider';
+import { decrypt } from '../../utils/crypto';
+
+// ---------------------------------------------------------------------------
+// Constants
+// ---------------------------------------------------------------------------
+const TENANT_NAME_REGEX = /^[a-z0-9_]{1,63}$/;
+
+/** Columns in TenantPaymentConfig that are stored encrypted in the DB. */
+const ENCRYPTED_COLUMNS = ['mp_access_token', 'mp_webhook_secret'] as const;
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-function verifyWebhookSignature(req: Request, secret: string): boolean {
-  const xSignature = req.headers['x-signature'] as string;
-  const xRequestId = req.headers['x-request-id'] as string;
 
-  // Extraemos el data.id (Webhook) o id (IPN)
-  const queryDataId = (req.query['data.id'] || req.query['id']) as string | undefined;
+function quotePgIdentifier(identifier: string): string {
+  return `"${identifier.replace(/"/g, '""')}"`;
+}
 
-  if (!xSignature) {
-    console.log('[Webhook] Falta header x-signature.');
-    return false;
-  }
+/**
+ * Parses the tenant-prefixed external_reference (`tenant:paymentId`).
+ * Returns null if the format is invalid.
+ */
+function parseTenantExternalReference(externalRef: string): { tenant: string; paymentId: number } | null {
+  const separatorIndex = externalRef.indexOf(':');
+  if (separatorIndex === -1) return null;
 
-  let ts = '';
-  let v1 = '';
+  const tenant = externalRef.slice(0, separatorIndex);
+  const paymentId = Number(externalRef.slice(separatorIndex + 1));
 
-  // Parseamos el header x-signature
-  for (const part of xSignature.split(',')) {
-    const [key, ...rest] = part.trim().split('=');
-    const value = rest.join('=');
-    if (key.trim() === 'ts') ts = value.trim();
-    if (key.trim() === 'v1') v1 = value.trim();
-  }
+  if (!tenant || !paymentId || Number.isNaN(paymentId)) return null;
 
-  if (!ts || !v1) {
-    console.log('[Webhook] El header x-signature no contiene ts o v1 válidos.');
-    return false;
-  }
-
-  // CONSTRUCCIÓN DINÁMICA DEL MANIFEST SEGÚN LA DOCUMENTACIÓN
-  let manifest = '';
-
-  // 1. Si hay ID, lo agregamos. Si no hay, lo omitimos por completo.
-  if (queryDataId) {
-    manifest += `id:${queryDataId};`;
-  }
-
-  // 2. Si hay request-id, lo agregamos. Si no hay, lo omitimos.
-  if (xRequestId) {
-    manifest += `request-id:${xRequestId};`;
-  }
-
-  // 3. El ts es obligatorio según el template
-  manifest += `ts:${ts};`;
-
-  console.log(`[Webhook] Manifest construido: "${manifest}"`);
-
-  // Calculamos el HMAC SHA256
-  const expectedHash = crypto.createHmac('sha256', secret).update(manifest).digest('hex');
-  const match = expectedHash === v1;
-
-  console.log(`[Webhook] Validación HMAC: ${match ? '✅ MATCH' : '❌ FALLÓ'}`);
-
-  return match;
+  return { tenant, paymentId };
 }
 
 async function fetchMpPaymentStatus(
@@ -82,7 +58,10 @@ async function resolveInternalPaymentRecord(
   paymentStatus: { external_reference: string },
   paymentRepo: any,
 ): Promise<any | null | false> {
-  const internalPaymentId = Number(paymentStatus.external_reference);
+  // Parse tenant-prefixed external_reference
+  const parsed = parseTenantExternalReference(paymentStatus.external_reference);
+  const internalPaymentId = parsed?.paymentId ?? Number(paymentStatus.external_reference);
+
   if (!internalPaymentId || Number.isNaN(internalPaymentId)) {
     console.warn(`[Webhook] Unknown external_reference: "${paymentStatus.external_reference}"`);
     return null;
@@ -136,15 +115,29 @@ async function handlePaymentStatusChange(
     }
   } else if (paymentStatus.status === 'rejected' || paymentStatus.status === 'cancelled') {
     await paymentService.paymentRepo.updatePaymentStatus(paymentRecord.id, PaymentStatusEnum.FAILED);
-    // Optional: cancel the reservation if payment fails permanently.
-    // await reservationService.update(paymentRecord.reservation_id, { status: ReservationStatusEnum.CANCELLED });
   }
 }
 
+/**
+ * POST /payment/webhook/:tenant
+ *
+ * MercadoPago webhook handler. This endpoint does NOT go through the normal
+ * resolveTenant + openDbConnection middleware chain because MercadoPago calls
+ * a fixed URL without tenant headers/subdomains. Instead, the tenant is
+ * extracted from the URL parameter and we manage our own DB connection.
+ */
 export const handleMercadoPagoWebhook = async (req: Request, res: Response, next: NextFunction) => {
+  let client: any = null;
+  console.log('aca');
   try {
+    // 1. Extract and validate tenant from URL
+    const tenant = String(req.params.tenant || '').trim().toLowerCase();
+    if (!tenant || !TENANT_NAME_REGEX.test(tenant)) {
+      return res.status(400).send('Invalid tenant');
+    }
 
-    const { id, type, data } = req.body;
+    const body = req.body || {};
+    const { id, type, data } = body;
 
     if (type !== 'payment' && !req.query['data.id']) {
       return res.status(200).send('Ignored');
@@ -155,17 +148,63 @@ export const handleMercadoPagoWebhook = async (req: Request, res: Response, next
       return res.status(400).send('Missing payment ID');
     }
 
-    const secret = process.env.MP_WEBHOOK_SECRET;
-    if (secret && !verifyWebhookSignature(req, secret)) {
+    // 2. Open DB connection and set tenant schema
+    client = await pool.connect();
+    await client.query(`SET search_path TO ${quotePgIdentifier(tenant)}, public`);
+
+    // 3. Read tenant payment config
+    const configResult = await client.query('SELECT * FROM "TenantPaymentConfig" LIMIT 1');
+    const rawConfig = configResult.rows[0];
+
+    if (!rawConfig || !rawConfig.is_active) {
+      console.warn(`[Webhook] Tenant "${tenant}" has no active payment config — ignoring.`);
+      return res.status(200).send('OK');
+    }
+
+    // Decrypt sensitive fields
+    const tenantConfig = { ...rawConfig };
+    for (const col of ENCRYPTED_COLUMNS) {
+      if (tenantConfig[col]) {
+        tenantConfig[col] = decrypt(tenantConfig[col]);
+      }
+    }
+
+    // 4. Create a MercadoPago provider with tenant-specific credentials
+    const paymentProvider = new MercadoPagoProvider({
+      accessToken: tenantConfig.mp_access_token,
+      frontendUrl: tenantConfig.frontend_url,
+      backendUrl: tenantConfig.backend_url,
+      tenant,
+    });
+
+    // 5. Verify webhook signature using tenant-specific secret
+    if (tenantConfig.mp_webhook_secret && !paymentProvider.verifyWebhookSignature(req, tenantConfig.mp_webhook_secret)) {
       return res.status(400).send('Invalid signature');
     }
 
-    const { paymentService, reservationService } = (res.locals.services as ServiceLocator) as any;
-
-    const paymentStatus = await fetchMpPaymentStatus(paymentId, paymentService.paymentProvider);
+    // 6. Verify the payment with MercadoPago
+    const paymentStatus = await fetchMpPaymentStatus(paymentId, paymentProvider);
     if (!paymentStatus) return res.status(200).send('OK');
 
-    const paymentRecord = await resolveInternalPaymentRecord(paymentStatus, paymentService.paymentRepo);
+    // 7. Validate that the external_reference tenant matches the URL tenant
+    const parsed = parseTenantExternalReference(paymentStatus.external_reference);
+    if (parsed && parsed.tenant !== tenant) {
+      console.warn(`[Webhook] Tenant mismatch: URL="${tenant}", external_reference="${parsed.tenant}"`);
+      return res.status(400).send('Tenant mismatch');
+    }
+
+    // 8. Resolve internal payment record and process status change
+    const { PaymentRepositorySQL } = await import('../../repositories/payment/PaymentRepositorySQL');
+    const { ReservationRepositorySQL } = await import('../../repositories/reservation/ReservationRepositorySQL');
+    const { reservationServiceFactory } = await import('../../repositories/reservation/reservationServiceFactory');
+    const { paymentServiceFactory } = await import('../../repositories/payment/paymentServiceFactory');
+
+    const paymentRepo = new PaymentRepositorySQL(client);
+    const reservationRepo = new ReservationRepositorySQL(client);
+    const paymentService = paymentServiceFactory(paymentRepo, paymentProvider);
+    const reservationService = reservationServiceFactory(reservationRepo);
+
+    const paymentRecord = await resolveInternalPaymentRecord(paymentStatus, paymentRepo);
     if (paymentRecord === null || paymentRecord === false) return res.status(200).send('OK');
 
     await handlePaymentStatusChange(paymentStatus, paymentRecord, paymentService, reservationService);
@@ -174,6 +213,10 @@ export const handleMercadoPagoWebhook = async (req: Request, res: Response, next
   } catch (err) {
     console.error('Error handling MP Webhook:', err);
     next(err);
+  } finally {
+    if (client) {
+      client.release();
+    }
   }
 };
 
@@ -236,6 +279,24 @@ export const updatePayment = async (req: Request, res: Response, next: NextFunct
         PaymentStatusEnum.PAID,
         new Date().toISOString(),
       );
+
+      const { reservationService } = res.locals.services as ServiceLocator;
+      const allPayments = await paymentService.paymentRepo.getPaymentsByReservationId(payment.reservation_id);
+
+      const reservation = await reservationService.getById(payment.reservation_id);
+      if (reservation && reservation.status !== ReservationStatusEnum.ATTENDED) {
+        const allArePaid = allPayments.every((p: any) => p.status === PaymentStatusEnum.PAID);
+
+        if (allArePaid) {
+          const totalPaid = allPayments.reduce((sum: number, p: any) => sum + Number(p.amount), 0);
+
+          if (totalPaid !== Number(reservation.final_price)) {
+            throw new Error('Calculos mal hechos, todos los paymets==PAID y totalPrice != totalPAID');
+          }
+
+          await reservationService.update(reservation.id, { status: ReservationStatusEnum.ATTENDED });
+        }
+      }
 
       return res.json(updated);
     }

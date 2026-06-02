@@ -25,4 +25,5 @@ export interface PaymentStatus {
 export interface IPaymentProvider {
   createPaymentPreference(data: PaymentPreferenceData): Promise<string>;
   verifyPayment(paymentId: string): Promise<PaymentStatus>;
+  verifyWebhookSignature(req: unknown, secret: string): boolean;
 }

@@ -1,17 +1,17 @@
-import {Strategy as JwtStrategy, ExtractJwt, StrategyOptions } from 'passport-jwt';
-import {PassportStatic} from 'passport';
+import { Strategy as JwtStrategy, ExtractJwt, StrategyOptions } from 'passport-jwt';
+import { PassportStatic } from 'passport';
 import fs from 'fs';
 import path from 'path';
 
-const pathToKey       = path.join(__dirname, '../../../keys/id_rsa_pub.pem');
+const pathToKey = path.join(__dirname, '../../../keys/id_rsa_pub.pem');
 const PUB_KEY: string = fs.readFileSync(pathToKey, 'utf8')
 
 function normalizeTenant(input: unknown): string {
     return String(input || '').trim().toLowerCase().replace(/-/g, '_');
 }
 
-export function configureJwtStrategy(passport: PassportStatic){
-    
+export function configureJwtStrategy(passport: PassportStatic) {
+
     const options: StrategyOptions = {
         jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
         secretOrKey: PUB_KEY,
@@ -20,8 +20,8 @@ export function configureJwtStrategy(passport: PassportStatic){
     };
 
     passport.use(
-        new JwtStrategy(options, async(req, jwt_payload, done) => {
-            try{
+        new JwtStrategy(options, async (req, jwt_payload, done) => {
+            try {
                 const requestTenant = normalizeTenant(req.res?.locals?.tenant);
                 const tokenTenant = normalizeTenant(jwt_payload?.tenant);
 
@@ -31,12 +31,13 @@ export function configureJwtStrategy(passport: PassportStatic){
 
                 const userService = req.res.locals.services.userService;
                 const user = await userService.getById(jwt_payload.sub)
-                
-                if(user) return done (null, user);
+
+                if (user) return done(null, user);
                 else return done(null, false)
-            }catch(err){
+            } catch (err) {
                 return done(err, false)
             }
         })
     );
+
 }
