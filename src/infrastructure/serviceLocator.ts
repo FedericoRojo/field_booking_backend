@@ -26,6 +26,9 @@ import { ITenantPaymentConfigRepository } from "../domain/tenantPaymentConfig/IT
 import { TenantPaymentConfigRepositorySQL } from "../repositories/tenantPaymentConfig/TenantPaymentConfigRepositorySQL";
 import { tenantPaymentConfigServiceFactory } from "../repositories/tenantPaymentConfig/tenantPaymentConfigServiceFactory";
 import { TenantPaymentConfig } from "../domain/models/models";
+import { IMetricsRepository } from "../domain/metrics/IMetricsRepository";
+import { MetricsRepositorySQL } from "../repositories/metrics/MetricsRepositorySQL";
+import { metricsServiceFactory } from "../repositories/metrics/metricsServiceFactory";
 
 export type ServiceLocator = {
     userService: IUserRepository
@@ -37,6 +40,7 @@ export type ServiceLocator = {
     pricingRuleService: IPricingRuleRepository
     paymentService: PaymentService
     tenantPaymentConfigService: ITenantPaymentConfigRepository
+    metricsService: IMetricsRepository
 }
 
 export function createServiceLocator(
@@ -55,6 +59,7 @@ export function createServiceLocator(
     const pricingRuleRepo = new PricingRuleRepositorySQL(dbClient);
     const paymentRepo = new PaymentRepositorySQL(dbClient);
     const tenantPaymentConfigRepo = new TenantPaymentConfigRepositorySQL(dbClient);
+    const metricsRepo = new MetricsRepositorySQL(dbClient);
 
     // Create MercadoPago provider only if the tenant has payment config
     const paymentProvider = tenantPaymentConfig && tenantPaymentConfig.is_active
@@ -76,6 +81,7 @@ export function createServiceLocator(
       pricingRuleService: pricingRuleServiceFactory(pricingRuleRepo),
       paymentService: paymentServiceFactory(paymentRepo, paymentProvider as any),
       tenantPaymentConfigService: tenantPaymentConfigServiceFactory(tenantPaymentConfigRepo),
+      metricsService: metricsServiceFactory(metricsRepo),
     };
   } else{
     throw new Error('Unsupported database kind')

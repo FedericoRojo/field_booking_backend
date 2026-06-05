@@ -3,7 +3,7 @@ import { Reservation } from '../../domain/models/models';
 import { AdminScheduleRow, CreateIntervalReservationPayload, CreateAdminManualReservationPayload, IReservationRepository, PaginatedResult } from '../../domain/reservation/ReservationRepository';
 
 export class ReservationRepositorySQL implements IReservationRepository {
-  constructor(private db: QueryRunner) {}
+  constructor(private db: QueryRunner) { }
 
   private intervalIsCoveredByWindows(
     windows: Array<{ start_datetime: string; end_datetime: string }>,
@@ -264,8 +264,8 @@ export class ReservationRepositorySQL implements IReservationRepository {
 
       for (const payment of payload.payments) {
         await this.db.query(
-          `INSERT INTO "Payment" (reservation_id, amount, paid_at, method_id, status, external_reference)
-           VALUES ($1, $2, $3, $4, $5, $6)`,
+          `INSERT INTO "Payment" (reservation_id, amount, paid_at, method_id, status, external_reference, type)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
           [
             createdReservation.id,
             payment.amount,
@@ -273,6 +273,7 @@ export class ReservationRepositorySQL implements IReservationRepository {
             payment.method_id,
             payment.status,
             payment.external_reference,
+            payment.type,
           ]
         );
       }
@@ -287,7 +288,7 @@ export class ReservationRepositorySQL implements IReservationRepository {
 
   async createBulkAdminManualReservationsTransaction(payloads: CreateAdminManualReservationPayload[]): Promise<Reservation[]> {
     if (payloads.length === 0) return [];
-    
+
     try {
       await this.db.query('BEGIN');
       const createdReservations: Reservation[] = [];
@@ -382,8 +383,8 @@ export class ReservationRepositorySQL implements IReservationRepository {
 
         for (const payment of payload.payments) {
           await this.db.query(
-            `INSERT INTO "Payment" (reservation_id, amount, paid_at, method_id, status, external_reference)
-             VALUES ($1, $2, $3, $4, $5, $6)`,
+            `INSERT INTO "Payment" (reservation_id, amount, paid_at, method_id, status, external_reference, type)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)`,
             [
               createdReservation.id,
               payment.amount,
@@ -391,6 +392,7 @@ export class ReservationRepositorySQL implements IReservationRepository {
               payment.method_id,
               payment.status,
               payment.external_reference,
+              payment.type,
             ]
           );
         }
@@ -452,7 +454,6 @@ export class ReservationRepositorySQL implements IReservationRepository {
         [userId, limit, offset],
       ),
     ]);
-
     return {
       data: dataResult.rows,
       total: parseInt(countResult.rows[0].total, 10),

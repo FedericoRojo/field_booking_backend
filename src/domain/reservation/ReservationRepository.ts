@@ -1,4 +1,4 @@
-import { Reservation } from '../models/models';
+import { Reservation, PaymentTypeEnum } from '../models/models';
 
 export interface CreateIntervalReservationPayload {
     user_id?: number | null;
@@ -30,6 +30,7 @@ export interface CreateAdminManualReservationPayload {
         status: string;
         paid_at: string | null;
         external_reference: string;
+        type: PaymentTypeEnum;
     }>;
 }
 

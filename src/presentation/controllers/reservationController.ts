@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { ServiceLocator } from '../../infrastructure/serviceLocator';
-import { PaymentMethodId, ReservationStatusEnum, PaymentStatusEnum, ReservationSourceEnum } from '../../domain/models/models';
+import { PaymentMethodId, ReservationStatusEnum, PaymentStatusEnum, ReservationSourceEnum, PaymentTypeEnum } from '../../domain/models/models';
+import { computePaymentSummary } from '../../utils/paymentSummaryUtils';
 
 type PricingRuleLike = {
   field_type_id: number;
@@ -20,33 +21,6 @@ const RESERVATION_DOMAIN_ERRORS = new Set([
   'No price configured for selected duration',
 ]);
 
-function isValidTimeHHMM(value: string): boolean {
-  return /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
-}
-
-function parseDateOnlyUTC(value: string): Date {
-  return new Date(`${value}T00:00:00.000Z`);
-}
-
-function getIsoDayOfWeekUTC(date: Date): number {
-  const day = date.getUTCDay();
-  return day === 0 ? 7 : day;
-}
-
-function combineDateAndTimeUTC(date: Date, hhmm: string): Date {
-  const [hh, mm] = hhmm.split(':').map(Number);
-  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate(), hh, mm, 0, 0));
-}
-
-function enumerateUtcDates(start: Date, end: Date): Date[] {
-  const dates: Date[] = [];
-  const cursor = new Date(start);
-  while (cursor <= end) {
-    dates.push(new Date(cursor));
-    cursor.setUTCDate(cursor.getUTCDate() + 1);
-  }
-  return dates;
-}
 
 function getIsoDayOfWeekFromDate(date: Date): number {
   const day = date.getUTCDay();
@@ -151,7 +125,28 @@ export const listReservations = async (req: Request, res: Response, next: NextFu
     const page = Math.max(1, parseInt(req.query.page as string, 10) || 1);
     const limit = Math.min(50, Math.max(1, parseInt(req.query.limit as string, 10) || 5));
     const result = await reservationService.getAllByUserPaginated(user.id, page, limit);
-    return res.json(result);
+
+    // Fetch all payments for the current page in a single query (avoid N+1).
+    const { paymentService } = (res.locals.services as ServiceLocator) as any;
+    const reservationIds = (result.data as any[]).map((r: any) => r.id);
+    const allPayments = await paymentService.paymentRepo.getPaymentsByReservationIds(reservationIds);
+
+    const paymentsByReservation = new Map<number, any[]>();
+    for (const p of allPayments as any[]) {
+      const bucket = paymentsByReservation.get(p.reservation_id) || [];
+      bucket.push(p);
+      paymentsByReservation.set(p.reservation_id, bucket);
+    }
+
+    const dataWithSummary = (result.data as any[]).map((r: any) => ({
+      ...r,
+      payment_summary: computePaymentSummary(
+        paymentsByReservation.get(r.id) || [],
+        r.final_price,
+      ),
+    }));
+
+    return res.json({ ...result, data: dataWithSummary });
   } catch (err) {
     next(err);
   }
@@ -335,151 +330,6 @@ export const getAdminUserByEmail = async (req: Request, res: Response, next: Nex
   }
 };
 
-export const createFixedTurns = async (req: Request, res: Response, next: NextFunction) => {
-  try {
-    const authUser = req.user as any;
-    if (authUser.role_id !== 'ADMIN') {
-      return res.status(403).json({ message: 'Forbidden' });
-    }
-
-    const {
-      email,
-      field_id,
-      days_of_week,
-      start_time,
-      valid_from,
-      valid_until,
-    } = req.body as {
-      email?: string;
-      field_id?: number;
-      days_of_week?: number[];
-      start_time?: string;
-      valid_from?: string;
-      valid_until?: string;
-    };
-
-    const normalizedEmail = String(email || '').trim().toLowerCase();
-    if (!normalizedEmail || !field_id || !Array.isArray(days_of_week) || days_of_week.length === 0 || !start_time || !valid_from || !valid_until) {
-      return res.status(400).json({ message: 'email, field_id, days_of_week, start_time, valid_from and valid_until are required' });
-    }
-
-    if (!isValidTimeHHMM(start_time)) {
-      return res.status(400).json({ message: 'start_time must be HH:mm' });
-    }
-
-    const uniqueDays = Array.from(new Set(days_of_week.map((day) => Number(day))));
-    if (uniqueDays.some((day) => !Number.isInteger(day) || day < 1 || day > 7)) {
-      return res.status(400).json({ message: 'days_of_week must contain values between 1 and 7' });
-    }
-
-    const startDate = parseDateOnlyUTC(valid_from);
-    const endDate = parseDateOnlyUTC(valid_until);
-    if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime()) || endDate < startDate) {
-      return res.status(400).json({ message: 'Invalid valid_from/valid_until range' });
-    }
-
-    const {
-      userService,
-      reservationService,
-      fieldService,
-      fieldTypeService,
-      fieldTypeDurationPriceService,
-      pricingRuleService,
-    } = (res.locals.services as ServiceLocator) as any;
-    const targetUser = await userService.getByEmail(normalizedEmail);
-    if (!targetUser) {
-      return res.status(404).json({ message: 'User not found' });
-    }
-
-    const field = await fieldService.getById(field_id);
-    if (!field) {
-      return res.status(404).json({ message: 'Field not found' });
-    }
-
-    const fieldType = await fieldTypeService.getById(field.field_type_id);
-    if (!fieldType) {
-      return res.status(404).json({ message: 'Field type not found' });
-    }
-
-    const durationPrices = await fieldTypeDurationPriceService.getAll(field.field_type_id);
-    if (!durationPrices || durationPrices.length === 0) {
-      return res.status(400).json({ message: 'No duration prices configured for field type' });
-    }
-
-    const baseDurationMinutes = durationPrices
-      .map((item: any) => Number(item.slot_duration_minutes))
-      .filter((value: number) => Number.isFinite(value) && value > 0)
-      .sort((left: number, right: number) => left - right)[0];
-
-    if (!baseDurationMinutes) {
-      return res.status(400).json({ message: 'Invalid duration prices configured for field type' });
-    }
-
-    const baseDurationPrice = durationPrices.find(
-      (item: any) => Number(item.slot_duration_minutes) === baseDurationMinutes,
-    );
-    if (!baseDurationPrice) {
-      return res.status(400).json({ message: 'No price configured for selected duration' });
-    }
-
-    const pricingRules = (await pricingRuleService.getAll()) as PricingRuleLike[];
-    const pricingRulesForFieldType = pricingRules.filter(
-      (rule) => Number(rule.field_type_id) === field.field_type_id,
-    );
-
-    const durationMs = baseDurationMinutes * 60 * 1000;
-
-    const createdReservations: any[] = [];
-    const skipped: Array<{ date: string; reason: string }> = [];
-
-    const dates = enumerateUtcDates(startDate, endDate);
-
-    for (const date of dates) {
-      const isoDay = getIsoDayOfWeekUTC(date);
-      if (!uniqueDays.includes(isoDay)) continue;
-
-      const dateLabel = date.toISOString().slice(0, 10);
-
-      const startDatetime = combineDateAndTimeUTC(date, start_time);
-      const endDatetime = new Date(startDatetime.getTime() + durationMs);
-      const finalPrice = computeFinalPriceFromBase(
-        Number(baseDurationPrice.price_per_slot),
-        startDatetime,
-        pricingRulesForFieldType,
-      );
-
-      try {
-        const created = await reservationService.create({
-          user_id: targetUser.id,
-          field_id,
-          start_datetime: startDatetime.toISOString(),
-          end_datetime: endDatetime.toISOString(),
-          final_price: finalPrice,
-          status: 'CONFIRMED',
-        });
-        createdReservations.push(created);
-      } catch (err) {
-        const reason = err instanceof Error ? err.message : 'Failed to create reservation';
-        skipped.push({ date: dateLabel, reason });
-      }
-    }
-
-    return res.status(201).json({
-      user: {
-        id: targetUser.id,
-        name: targetUser.name,
-        email: targetUser.email,
-      },
-      createdCount: createdReservations.length,
-      skippedCount: skipped.length,
-      createdReservations,
-      skipped,
-    });
-  } catch (err) {
-    next(err);
-  }
-};
-
 /**
  * Creates a deposit payment record and returns the MercadoPago preference URL.
  * Returns `undefined` when the reservation is free (finalPrice === 0).
@@ -508,6 +358,7 @@ async function createDepositPayment(
     method_id: PaymentMethodId.ONLINE,
     status: PaymentStatusEnum.PENDING,
     external_reference: '',
+    type: PaymentTypeEnum.DEPOSIT,
   });
 
   return paymentService.paymentProvider.createPaymentPreference({
@@ -592,11 +443,11 @@ export const createAdminReservation = async (req: Request, res: Response, next: 
       return res.status(400).json({ message: 'Invalid interval range' });
     }
 
-    const { 
-      reservationService, 
-      fieldService, 
-      fieldTypeDurationPriceService, 
-      pricingRuleService, 
+    const {
+      reservationService,
+      fieldService,
+      fieldTypeDurationPriceService,
+      pricingRuleService,
       tenantPaymentConfigService
     } = (res.locals.services as ServiceLocator) as any;
 
@@ -607,8 +458,8 @@ export const createAdminReservation = async (req: Request, res: Response, next: 
     });
 
     const paymentConfig = await tenantPaymentConfigService.getConfig();
-    const depositPercentage = paymentConfig?.deposit_percentage ? Number(paymentConfig.deposit_percentage) : 50; 
-    
+    const depositPercentage = paymentConfig?.deposit_percentage ? Number(paymentConfig.deposit_percentage) : 50;
+
     const downPaymentAmount = roundMoney((finalPrice * depositPercentage) / 100);
     const remainingAmount = roundMoney(finalPrice - downPaymentAmount);
 
@@ -632,14 +483,16 @@ export const createAdminReservation = async (req: Request, res: Response, next: 
           method_id: PaymentMethodId.CASH,
           status: PaymentStatusEnum.PENDING,
           paid_at: null,
-          external_reference: ''
+          external_reference: '',
+          type: PaymentTypeEnum.DEPOSIT
         },
         {
           amount: remainingAmount,
           method_id: PaymentMethodId.CASH,
           status: PaymentStatusEnum.PENDING,
           paid_at: null,
-          external_reference: ''
+          external_reference: '',
+          type: PaymentTypeEnum.REMAINING
         }
       ]
     });
@@ -672,19 +525,19 @@ export const createFixedAdminReservation = async (req: Request, res: Response, n
       return res.status(400).json({ message: 'weeks must be between 1 and 4' });
     }
 
-    const { 
-      reservationService, 
-      fieldService, 
-      fieldTypeDurationPriceService, 
-      pricingRuleService, 
+    const {
+      reservationService,
+      fieldService,
+      fieldTypeDurationPriceService,
+      pricingRuleService,
       tenantPaymentConfigService
     } = (res.locals.services as ServiceLocator) as any;
 
     const paymentConfig = await tenantPaymentConfigService.getConfig();
-    const depositPercentage = paymentConfig?.deposit_percentage ? Number(paymentConfig.deposit_percentage) : 50; 
+    const depositPercentage = paymentConfig?.deposit_percentage ? Number(paymentConfig.deposit_percentage) : 50;
 
     const payloads: any[] = [];
-    
+
     // Generate dates for each week
     for (let i = 0; i < weeks; i++) {
       const start = new Date(start_datetime);
@@ -725,14 +578,16 @@ export const createFixedAdminReservation = async (req: Request, res: Response, n
             method_id: PaymentMethodId.CASH,
             status: PaymentStatusEnum.PENDING,
             paid_at: null,
-            external_reference: ''
+            external_reference: '',
+            type: PaymentTypeEnum.DEPOSIT
           },
           {
             amount: remainingAmount,
             method_id: PaymentMethodId.CASH,
             status: PaymentStatusEnum.PENDING,
             paid_at: null,
-            external_reference: ''
+            external_reference: '',
+            type: PaymentTypeEnum.REMAINING
           }
         ]
       });
@@ -795,6 +650,7 @@ export const getReservation = async (req: Request, res: Response, next: NextFunc
     const { reservationService } = (res.locals.services as ServiceLocator) as any;
     const item = await reservationService.getById(id);
     if (!item) return res.status(404).json({ message: 'Reservation not found' });
+
     return res.json(item);
   } catch (err) {
     next(err);
@@ -827,7 +683,7 @@ export const updateReservation = async (req: Request, res: Response, next: NextF
     if (updates.status === 'CANCELLED' || updates.status === 'NO_SHOW') {
       const { paymentService } = (res.locals.services as ServiceLocator) as any;
       const payments = await paymentService.paymentRepo.getPaymentsByReservationId(id);
-      
+
       for (const payment of payments) {
         if (payment.status === PaymentStatusEnum.PENDING) {
           await paymentService.paymentRepo.updatePaymentStatus(

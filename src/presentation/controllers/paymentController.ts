@@ -1,6 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { ServiceLocator } from '../../infrastructure/serviceLocator';
-import { PaymentMethodId, PaymentStatusEnum, ReservationStatusEnum } from '../../domain/models/models';
+import { PaymentMethodId, PaymentStatusEnum, ReservationStatusEnum, PaymentTypeEnum } from '../../domain/models/models';
 import { pool } from '../../infrastructure/db';
 import { MercadoPagoProvider } from '../../infrastructure/payment/MercadoPagoProvider';
 import { decrypt } from '../../utils/crypto';
@@ -110,6 +110,7 @@ async function handlePaymentStatusChange(
           method_id: PaymentMethodId.CASH,
           status: PaymentStatusEnum.PENDING,
           external_reference: '',
+          type: PaymentTypeEnum.DEPOSIT
         });
       }
     }

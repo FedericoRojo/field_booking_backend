@@ -11,8 +11,8 @@ export class PaymentRepositorySQL implements IPaymentRepository {
 
   async createPayment(payment: Omit<Payment, 'id'>): Promise<Payment> {
     const query = `
-      INSERT INTO "Payment" (reservation_id, amount, paid_at, method_id, status, external_reference)
-      VALUES ($1, $2, $3, $4, $5, $6)
+      INSERT INTO "Payment" (reservation_id, amount, paid_at, method_id, status, external_reference, type)
+      VALUES ($1, $2, $3, $4, $5, $6, $7)
       RETURNING *;
     `;
     const values = [
@@ -21,7 +21,8 @@ export class PaymentRepositorySQL implements IPaymentRepository {
       payment.paid_at,
       payment.method_id,
       payment.status,
-      payment.external_reference || null
+      payment.external_reference || null,
+      payment.type
     ];
     console.log("INSERTING PAYMENT VALUES: ", values);
 

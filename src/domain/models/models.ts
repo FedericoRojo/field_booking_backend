@@ -32,6 +32,11 @@ export enum PaymentStatusEnum {
   CANCELLED = 'CANCELLED',
 }
 
+export enum PaymentTypeEnum {
+  DEPOSIT = 'deposit',
+  REMAINING = 'remaining',
+}
+
 export enum PaymentMethodId {
   CASH = 1,
   ONLINE = 2,
@@ -160,6 +165,19 @@ export interface Payment {
   method_id: number;
   status: PaymentStatusEnum;
   external_reference?: string;
+  type: PaymentTypeEnum;
+}
+
+export interface PaymentSummary {
+  deposit_amount: number;    // amount del payment de tipo DEPOSIT
+  deposit_paid: boolean;     // existe al menos un DEPOSIT con status PAID
+  remaining_amount: number;  // final_price - deposit_amount
+  remaining_paid: boolean;   // existe al menos un REMAINING con status PAID
+  total_paid: number;        // suma de amounts de todos los payments con status PAID
+}
+
+export interface ReservationWithPaymentSummary extends Reservation {
+  payment_summary: PaymentSummary;
 }
 
 export interface TenantPaymentConfig {

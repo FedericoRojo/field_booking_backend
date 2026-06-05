@@ -1,5 +1,6 @@
 import 'dotenv/config'
 import express from 'express'
+import cookieParser from 'cookie-parser'
 import passport from 'passport'
 import {configurePassport } from './config/passport'
 import authRouter from './presentation/routes/authRouter';
@@ -11,6 +12,7 @@ import reservationRouter from './presentation/routes/reservationRouter';
 import pricingRuleRouter from './presentation/routes/pricingRuleRouter';
 import paymentRouter from './presentation/routes/paymentRouter';
 import tenantPaymentConfigRouter from './presentation/routes/tenantPaymentConfigRouter';
+import metricsRouter from './presentation/routes/metricsRouter';
 import { openDbConnection, closeDbConnection } from './middlewares/db'
 import { resolveTenant } from './middlewares/resolveTenant'
 
@@ -28,8 +30,9 @@ app.use((req, res, next) => {
 	}
 
 	res.header('Vary', 'Origin');
+	res.header('Access-Control-Allow-Credentials', 'true');
 	res.header('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
-	res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Tenant-Id');
+	res.header('Access-Control-Allow-Headers', 'Content-Type, X-Tenant-Id');
 
 	if (req.method === 'OPTIONS') {
 		res.sendStatus(204);
@@ -38,6 +41,8 @@ app.use((req, res, next) => {
 
 	next();
 });
+
+app.use(cookieParser());
 
 app.use(express.json({
 	verify: (req, _res, buf) => {
@@ -65,6 +70,7 @@ app.use('/reservation', reservationRouter);
 app.use('/pricing-rule', pricingRuleRouter);
 app.use('/payment', paymentRouter);
 app.use('/tenant-payment-config', tenantPaymentConfigRouter);
+app.use('/metrics', metricsRouter);
 
 app.use(closeDbConnection);
 

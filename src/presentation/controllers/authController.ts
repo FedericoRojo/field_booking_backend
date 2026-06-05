@@ -1,5 +1,6 @@
-import {RequestHandler} from 'express';
-import {generateJWT, genPassword, validPassword, generateResetToken, verifyResetToken} from '../../utils/jwt';
+import { RequestHandler } from 'express';
+import { generateJWT, genPassword, validPassword, generateResetToken, verifyResetToken } from '../../utils/jwt';
+import { setAuthCookie, clearAuthCookie } from '../../utils/cookieHelper';
 import { Resend } from 'resend';
 import { normalizeEmail, normalizePhone } from '../../utils/identity';
 
@@ -13,20 +14,6 @@ function getResolvedTenantOrThrow(locals: any): string {
 
 function isUniqueConstraintError(err: unknown): boolean {
     return typeof err === 'object' && err !== null && (err as any).code === '23505';
-}
-
-export const callbackGoogle: RequestHandler = async (req, res, next) => {
-    try {
-        const tenant = getResolvedTenantOrThrow(res.locals);
-        const token = generateJWT({ id: (req.user as any).id, tenant });
-        res.json({
-            result: req.user,
-            token: token.token,
-            expiresIn: token.expires,
-        });
-    } catch (err) {
-        next(err);
-    }
 }
 
 // ── Local register ───────────────────────────────────────────────────
@@ -63,10 +50,10 @@ export const register: RequestHandler = async (req, res, next) => {
         const tenant = getResolvedTenantOrThrow(res.locals);
         const token = generateJWT({ id: user!.id, tenant });
 
+        setAuthCookie(res, token.token);
+
         res.status(201).json({
             result: user,
-            token: token.token,
-            expiresIn: token.expires,
         });
     } catch (err) {
         if (isUniqueConstraintError(err)) {
@@ -109,13 +96,38 @@ export const login: RequestHandler = async (req, res, next) => {
         const tenant = getResolvedTenantOrThrow(res.locals);
         const token = generateJWT({ id: user.id, tenant });
 
+        setAuthCookie(res, token.token);
+
         const { localAuth, ...safeUser } = user;
 
         res.json({
             result: safeUser,
-            token: token.token,
-            expiresIn: token.expires,
         });
+    } catch (err) {
+        next(err);
+    }
+};
+
+// ── Get current authenticated user ──────────────────────────────────
+export const getMe: RequestHandler = async (req, res, next) => {
+    try {
+        if (!req.user) {
+
+            res.status(401).json({ error: 'Not authenticated' });
+            return;
+        }
+
+        res.json({ result: req.user });
+    } catch (err) {
+        next(err);
+    }
+};
+
+// ── Logout (clear cookie) ───────────────────────────────────────────
+export const logout: RequestHandler = async (req, res, next) => {
+    try {
+        clearAuthCookie(res);
+        res.json({ message: 'Logged out successfully' });
     } catch (err) {
         next(err);
     }
@@ -135,7 +147,7 @@ export const forgotPassword: RequestHandler = async (req, res, next) => {
         const userService = res.locals.services.userService;
 
         const user = await userService.getByEmail(normalizedEmail);
-        
+
         // We always return a success message to prevent email enumeration
         if (!user || !user.localAuth) {
             res.json({ message: 'If that email address is in our database, we will send you an email to reset your password.' });
@@ -143,7 +155,7 @@ export const forgotPassword: RequestHandler = async (req, res, next) => {
         }
 
         const token = generateResetToken(user.id, user.email, user.localAuth.password_hash);
-        
+
         const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
         const resetLink = `${frontendUrl}/reset-password?token=${token}`;
         const fromEmail = process.env.RESEND_FROM_EMAIL || 'onboarding@resend.dev';
@@ -192,7 +204,7 @@ export const resetPassword: RequestHandler = async (req, res, next) => {
 
         const userService = res.locals.services.userService;
         const user = await userService.getById(decoded.sub);
-        
+
         // Ensure user exists and has a local auth
         const userWithAuth = user ? await userService.getByEmail(user.email) : null;
 
@@ -210,7 +222,7 @@ export const resetPassword: RequestHandler = async (req, res, next) => {
 
         // Token is valid and signature matches (meaning password hasn't been changed since token was generated)
         const { hash, salt } = await genPassword(password);
-        
+
         await userService.updateLocalPassword(userWithAuth.id, hash, salt);
 
         res.json({ message: 'Password has been successfully reset' });

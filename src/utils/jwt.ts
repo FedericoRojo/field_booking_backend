@@ -40,7 +40,6 @@ export function generateJWT(payload: { id: number; tenant: string }) {
   const jwtPayload = {
     sub: payload.id,
     tenant,
-    iat: Date.now(),
   };
 
   const signedToken = jsonwebtoken.sign(jwtPayload, PRIV_KEY, {

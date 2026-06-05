@@ -1,4 +1,4 @@
-import { Strategy as JwtStrategy, ExtractJwt, StrategyOptions } from 'passport-jwt';
+import { Strategy as JwtStrategy, StrategyOptions } from 'passport-jwt';
 import { PassportStatic } from 'passport';
 import fs from 'fs';
 import path from 'path';
@@ -10,10 +10,17 @@ function normalizeTenant(input: unknown): string {
     return String(input || '').trim().toLowerCase().replace(/-/g, '_');
 }
 
+function cookieExtractor(req: any): string | null {
+    return req?.cookies?.auth_token ?? null;
+}
+
+
+
+
 export function configureJwtStrategy(passport: PassportStatic) {
 
     const options: StrategyOptions = {
-        jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
+        jwtFromRequest: cookieExtractor,
         secretOrKey: PUB_KEY,
         algorithms: ['RS256'],
         passReqToCallback: true
