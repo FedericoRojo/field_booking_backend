@@ -70,13 +70,11 @@ export class ReservationRepositorySQL implements IReservationRepository {
       end_datetime: reservation.end_datetime,
       final_price: reservation.final_price,
       status: reservation.status,
+      source: reservation.source
     });
   }
 
-  async createInterval(payload: CreateIntervalReservationPayload): Promise<Reservation> {
-    const startsAt = new Date(payload.start_datetime);
-    const endsAt = new Date(payload.end_datetime);
-
+  private validateDateRange(startsAt: Date, endsAt: Date): void {
     if (Number.isNaN(startsAt.getTime()) || Number.isNaN(endsAt.getTime()) || endsAt <= startsAt) {
       throw new Error('Invalid interval range');
     }
@@ -84,65 +82,105 @@ export class ReservationRepositorySQL implements IReservationRepository {
     if (startsAt <= new Date()) {
       throw new Error('Cannot reserve a past interval');
     }
+  }
+
+  private async validateBookingAnticipation(startsAt: Date): Promise<void> {
+    const configRes = await this.db.query('SELECT max_booking_anticipation_days, min_booking_anticipation_minutes FROM "TenantBusinessConfig" LIMIT 1');
+    const maxDays = configRes.rowCount > 0 && configRes.rows[0].max_booking_anticipation_days != null
+      ? Number(configRes.rows[0].max_booking_anticipation_days)
+      : 30;
+    const minMinutes = configRes.rowCount > 0 && configRes.rows[0].min_booking_anticipation_minutes != null
+      ? Number(configRes.rows[0].min_booking_anticipation_minutes)
+      : 0;
+
+    const maxDate = new Date();
+    maxDate.setDate(maxDate.getDate() + maxDays);
+
+    if (startsAt > maxDate) {
+      throw new Error(`Cannot reserve more than ${maxDays} days in advance`);
+    }
+
+    const minDate = new Date();
+    minDate.setMinutes(minDate.getMinutes() + minMinutes);
+
+    if (startsAt < minDate) {
+      throw new Error(`Cannot reserve less than ${minMinutes} minutes in advance`);
+    }
+  }
+
+  private async validateDuration(fieldId: number, requestedDurationMinutes: number): Promise<number> {
+    const lockedField = await this.db.query('SELECT id, field_type_id FROM "Field" WHERE id = $1 FOR UPDATE', [fieldId]);
+    if (lockedField.rowCount === 0) {
+      throw new Error('Field not found');
+    }
+
+    const fieldTypeId = lockedField.rows[0].field_type_id;
+
+    const allowedDurations = await this.db.query(
+      'SELECT slot_duration_minutes FROM "FieldTypeDurationPrice" WHERE field_type_id = $1',
+      [fieldTypeId],
+    );
+
+    const validDurations = allowedDurations.rows.map((r: any) => r.slot_duration_minutes as number);
+    if (!validDurations.includes(requestedDurationMinutes)) {
+      throw new Error(
+        `Invalid reservation duration: ${requestedDurationMinutes} minutes. Allowed durations: ${validDurations.join(', ')} minutes`,
+      );
+    }
+
+    return fieldTypeId;
+  }
+
+  private async resolveAvailability(fieldId: number, startsAt: Date, endsAt: Date): Promise<number> {
+    const candidateAvailabilities = await this.db.query(
+      `SELECT id, start_datetime, end_datetime
+       FROM "Availability" a
+       WHERE a.field_id = $1
+         AND a.is_deleted = false
+         AND a.end_datetime > $2::timestamptz
+         AND a.start_datetime < $3::timestamptz
+       ORDER BY a.start_datetime ASC, a.end_datetime ASC, a.id ASC
+       FOR UPDATE`,
+      [fieldId, startsAt.toISOString(), endsAt.toISOString()],
+    );
+
+    const windows = candidateAvailabilities.rows as Array<{ id: number; start_datetime: string; end_datetime: string }>;
+    if (!this.intervalIsCoveredByWindows(windows, startsAt, endsAt)) {
+      throw new Error('Requested interval is outside availability windows');
+    }
+
+    const availabilityId = this.chooseOwningAvailabilityId(windows, startsAt, endsAt);
+
+    const conflict = await this.db.query(
+      `SELECT 1
+       FROM "Reservation" r
+       WHERE r.status <> 'CANCELLED'
+         AND r.field_id = $1
+         AND NOT (r.end_datetime <= $2::timestamptz OR r.start_datetime >= $3::timestamptz)
+       LIMIT 1`,
+      [fieldId, startsAt.toISOString(), endsAt.toISOString()],
+    );
+
+    if (conflict.rowCount > 0) {
+      throw new Error('Interval not available');
+    }
+
+    return availabilityId;
+  }
+
+  async createInterval(payload: CreateIntervalReservationPayload): Promise<Reservation> {
+    const startsAt = new Date(payload.start_datetime);
+    const endsAt = new Date(payload.end_datetime);
+    const durationMinutes = (endsAt.getTime() - startsAt.getTime()) / (60 * 1000);
+
+    this.validateDateRange(startsAt, endsAt);
 
     try {
       await this.db.query('BEGIN');
 
-      const lockedField = await this.db.query('SELECT id, field_type_id FROM "Field" WHERE id = $1 FOR UPDATE', [payload.field_id]);
-      if (lockedField.rowCount === 0) {
-        await this.db.query('ROLLBACK');
-        throw new Error('Field not found');
-      }
-
-      const fieldTypeId = lockedField.rows[0].field_type_id;
-      const requestedDurationMinutes = (endsAt.getTime() - startsAt.getTime()) / (60 * 1000);
-
-      const allowedDurations = await this.db.query(
-        'SELECT slot_duration_minutes FROM "FieldTypeDurationPrice" WHERE field_type_id = $1',
-        [fieldTypeId],
-      );
-
-      const validDurations = allowedDurations.rows.map((r: any) => r.slot_duration_minutes as number);
-      if (!validDurations.includes(requestedDurationMinutes)) {
-        await this.db.query('ROLLBACK');
-        throw new Error(
-          `Invalid reservation duration: ${requestedDurationMinutes} minutes. Allowed durations: ${validDurations.join(', ')} minutes`,
-        );
-      }
-
-      const candidateAvailabilities = await this.db.query(
-        `SELECT id, start_datetime, end_datetime
-         FROM "Availability" a
-         WHERE a.field_id = $1
-           AND a.end_datetime > $2::timestamptz
-           AND a.start_datetime < $3::timestamptz
-         ORDER BY a.start_datetime ASC, a.end_datetime ASC, a.id ASC
-         FOR UPDATE`,
-        [payload.field_id, startsAt.toISOString(), endsAt.toISOString()],
-      );
-
-      const windows = candidateAvailabilities.rows as Array<{ id: number; start_datetime: string; end_datetime: string }>;
-      if (!this.intervalIsCoveredByWindows(windows, startsAt, endsAt)) {
-        await this.db.query('ROLLBACK');
-        throw new Error('Requested interval is outside availability windows');
-      }
-
-      const availabilityId = this.chooseOwningAvailabilityId(windows, startsAt, endsAt);
-
-      const conflict = await this.db.query(
-        `SELECT 1
-         FROM "Reservation" r
-         WHERE r.status <> 'CANCELLED'
-           AND r.field_id = $1
-           AND NOT (r.end_datetime <= $2::timestamptz OR r.start_datetime >= $3::timestamptz)
-         LIMIT 1`,
-        [payload.field_id, startsAt.toISOString(), endsAt.toISOString()],
-      );
-
-      if (conflict.rowCount > 0) {
-        await this.db.query('ROLLBACK');
-        throw new Error('Interval not available');
-      }
+      await this.validateBookingAnticipation(startsAt);
+      await this.validateDuration(payload.field_id, durationMinutes);
+      const availabilityId = await this.resolveAvailability(payload.field_id, startsAt, endsAt);
 
       const created = await this.db.query(
         `INSERT INTO "Reservation" (user_id, field_id, availability_id, start_datetime, end_datetime, final_price, status, source)
@@ -155,8 +193,8 @@ export class ReservationRepositorySQL implements IReservationRepository {
           startsAt.toISOString(),
           endsAt.toISOString(),
           payload.final_price,
-          payload.status || 'CONFIRMED',
-          payload.source || 'WEB',
+          payload.status,
+          payload.source,
         ],
       );
 
@@ -171,73 +209,15 @@ export class ReservationRepositorySQL implements IReservationRepository {
   async createAdminManualReservationTransaction(payload: CreateAdminManualReservationPayload): Promise<Reservation> {
     const startsAt = new Date(payload.reservation.start_datetime);
     const endsAt = new Date(payload.reservation.end_datetime);
+    const durationMinutes = (endsAt.getTime() - startsAt.getTime()) / (60 * 1000);
 
-    if (Number.isNaN(startsAt.getTime()) || Number.isNaN(endsAt.getTime()) || endsAt <= startsAt) {
-      throw new Error('Invalid interval range');
-    }
-
-    if (startsAt <= new Date()) {
-      throw new Error('Cannot reserve a past interval');
-    }
+    this.validateDateRange(startsAt, endsAt);
 
     try {
       await this.db.query('BEGIN');
 
-      const lockedField = await this.db.query('SELECT id, field_type_id FROM "Field" WHERE id = $1 FOR UPDATE', [payload.reservation.field_id]);
-      if (lockedField.rowCount === 0) {
-        await this.db.query('ROLLBACK');
-        throw new Error('Field not found');
-      }
-
-      const fieldTypeId = lockedField.rows[0].field_type_id;
-      const requestedDurationMinutes = (endsAt.getTime() - startsAt.getTime()) / (60 * 1000);
-
-      const allowedDurations = await this.db.query(
-        'SELECT slot_duration_minutes FROM "FieldTypeDurationPrice" WHERE field_type_id = $1',
-        [fieldTypeId],
-      );
-
-      const validDurations = allowedDurations.rows.map((r: any) => r.slot_duration_minutes as number);
-      if (!validDurations.includes(requestedDurationMinutes)) {
-        await this.db.query('ROLLBACK');
-        throw new Error(
-          `Invalid reservation duration: ${requestedDurationMinutes} minutes. Allowed durations: ${validDurations.join(', ')} minutes`,
-        );
-      }
-
-      const candidateAvailabilities = await this.db.query(
-        `SELECT id, start_datetime, end_datetime
-         FROM "Availability" a
-         WHERE a.field_id = $1
-           AND a.end_datetime > $2::timestamptz
-           AND a.start_datetime < $3::timestamptz
-         ORDER BY a.start_datetime ASC, a.end_datetime ASC, a.id ASC
-         FOR UPDATE`,
-        [payload.reservation.field_id, startsAt.toISOString(), endsAt.toISOString()],
-      );
-
-      const windows = candidateAvailabilities.rows as Array<{ id: number; start_datetime: string; end_datetime: string }>;
-      if (!this.intervalIsCoveredByWindows(windows, startsAt, endsAt)) {
-        await this.db.query('ROLLBACK');
-        throw new Error('Requested interval is outside availability windows');
-      }
-
-      const availabilityId = this.chooseOwningAvailabilityId(windows, startsAt, endsAt);
-
-      const conflict = await this.db.query(
-        `SELECT 1
-         FROM "Reservation" r
-         WHERE r.status <> 'CANCELLED'
-           AND r.field_id = $1
-           AND NOT (r.end_datetime <= $2::timestamptz OR r.start_datetime >= $3::timestamptz)
-         LIMIT 1`,
-        [payload.reservation.field_id, startsAt.toISOString(), endsAt.toISOString()],
-      );
-
-      if (conflict.rowCount > 0) {
-        await this.db.query('ROLLBACK');
-        throw new Error('Interval not available');
-      }
+      await this.validateDuration(payload.reservation.field_id, durationMinutes);
+      const availabilityId = await this.resolveAvailability(payload.reservation.field_id, startsAt, endsAt);
 
       const created = await this.db.query(
         `INSERT INTO "Reservation" (user_id, field_id, availability_id, start_datetime, end_datetime, final_price, status, source)
@@ -297,107 +277,56 @@ export class ReservationRepositorySQL implements IReservationRepository {
         const payload = payloads[i];
         const startsAt = new Date(payload.reservation.start_datetime);
         const endsAt = new Date(payload.reservation.end_datetime);
+        const durationMinutes = (endsAt.getTime() - startsAt.getTime()) / (60 * 1000);
 
-        if (Number.isNaN(startsAt.getTime()) || Number.isNaN(endsAt.getTime()) || endsAt <= startsAt) {
-          throw new Error('Invalid interval range');
-        }
-        if (startsAt <= new Date()) {
-          throw new Error('Cannot reserve a past interval');
-        }
+        try {
+          this.validateDateRange(startsAt, endsAt);
+          await this.validateDuration(payload.reservation.field_id, durationMinutes);
+          const availabilityId = await this.resolveAvailability(payload.reservation.field_id, startsAt, endsAt);
 
-        const lockedField = await this.db.query('SELECT id, field_type_id FROM "Field" WHERE id = $1 FOR UPDATE', [payload.reservation.field_id]);
-        if (lockedField.rowCount === 0) {
-          throw new Error('Field not found');
-        }
-
-        const fieldTypeId = lockedField.rows[0].field_type_id;
-        const requestedDurationMinutes = (endsAt.getTime() - startsAt.getTime()) / (60 * 1000);
-
-        const allowedDurations = await this.db.query(
-          'SELECT slot_duration_minutes FROM "FieldTypeDurationPrice" WHERE field_type_id = $1',
-          [fieldTypeId],
-        );
-
-        const validDurations = allowedDurations.rows.map((r: any) => r.slot_duration_minutes as number);
-        if (!validDurations.includes(requestedDurationMinutes)) {
-          throw new Error(
-            `Invalid reservation duration: ${requestedDurationMinutes} minutes. Allowed durations: ${validDurations.join(', ')} minutes`,
-          );
-        }
-
-        const candidateAvailabilities = await this.db.query(
-          `SELECT id, start_datetime, end_datetime
-          FROM "Availability" a
-          WHERE a.field_id = $1
-            AND a.is_deleted = false
-            AND a.end_datetime > $2::timestamptz
-            AND a.start_datetime < $3::timestamptz
-          ORDER BY a.start_datetime ASC, a.end_datetime ASC, a.id ASC
-          FOR UPDATE`,
-          [payload.reservation.field_id, startsAt.toISOString(), endsAt.toISOString()],
-        );
-
-        const windows = candidateAvailabilities.rows as Array<{ id: number; start_datetime: string; end_datetime: string }>;
-        if (!this.intervalIsCoveredByWindows(windows, startsAt, endsAt)) {
-          throw new Error(`Requested interval is outside availability windows (week ${i + 1})`);
-        }
-
-        const availabilityId = this.chooseOwningAvailabilityId(windows, startsAt, endsAt);
-
-        const conflict = await this.db.query(
-          `SELECT 1
-           FROM "Reservation" r
-           WHERE r.status <> 'CANCELLED'
-             AND r.field_id = $1
-             AND NOT (r.end_datetime <= $2::timestamptz OR r.start_datetime >= $3::timestamptz)
-           LIMIT 1`,
-          [payload.reservation.field_id, startsAt.toISOString(), endsAt.toISOString()],
-        );
-
-        if (conflict.rowCount > 0) {
-          throw new Error(`Interval not available (week ${i + 1})`);
-        }
-
-        const created = await this.db.query(
-          `INSERT INTO "Reservation" (user_id, field_id, availability_id, start_datetime, end_datetime, final_price, status, source)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-           RETURNING *`,
-          [
-            payload.reservation.user_id,
-            payload.reservation.field_id,
-            availabilityId,
-            startsAt.toISOString(),
-            endsAt.toISOString(),
-            payload.reservation.final_price,
-            payload.reservation.status,
-            payload.reservation.source,
-          ],
-        );
-
-        const createdReservation = created.rows[0];
-
-        await this.db.query(
-          `INSERT INTO "GuestData" (reservation_id, name, phone) VALUES ($1, $2, $3)`,
-          [createdReservation.id, payload.guestData.name, payload.guestData.phone]
-        );
-
-        for (const payment of payload.payments) {
-          await this.db.query(
-            `INSERT INTO "Payment" (reservation_id, amount, paid_at, method_id, status, external_reference, type)
-             VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          const created = await this.db.query(
+            `INSERT INTO "Reservation" (user_id, field_id, availability_id, start_datetime, end_datetime, final_price, status, source)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+             RETURNING *`,
             [
-              createdReservation.id,
-              payment.amount,
-              payment.paid_at,
-              payment.method_id,
-              payment.status,
-              payment.external_reference,
-              payment.type,
-            ]
+              payload.reservation.user_id,
+              payload.reservation.field_id,
+              availabilityId,
+              startsAt.toISOString(),
+              endsAt.toISOString(),
+              payload.reservation.final_price,
+              payload.reservation.status,
+              payload.reservation.source,
+            ],
           );
-        }
 
-        createdReservations.push(createdReservation);
+          const createdReservation = created.rows[0];
+
+          await this.db.query(
+            `INSERT INTO "GuestData" (reservation_id, name, phone) VALUES ($1, $2, $3)`,
+            [createdReservation.id, payload.guestData.name, payload.guestData.phone]
+          );
+
+          for (const payment of payload.payments) {
+            await this.db.query(
+              `INSERT INTO "Payment" (reservation_id, amount, paid_at, method_id, status, external_reference, type)
+               VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+              [
+                createdReservation.id,
+                payment.amount,
+                payment.paid_at,
+                payment.method_id,
+                payment.status,
+                payment.external_reference,
+                payment.type,
+              ]
+            );
+          }
+
+          createdReservations.push(createdReservation);
+        } catch (innerErr: any) {
+          throw new Error(`${innerErr.message} (week ${i + 1})`);
+        }
       }
 
       await this.db.query('COMMIT');

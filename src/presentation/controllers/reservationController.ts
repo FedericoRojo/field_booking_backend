@@ -145,7 +145,6 @@ export const listReservations = async (req: Request, res: Response, next: NextFu
         r.final_price,
       ),
     }));
-
     return res.json({ ...result, data: dataWithSummary });
   } catch (err) {
     next(err);
@@ -339,7 +338,7 @@ async function createDepositPayment(
   finalPrice: number,
   payerEmail: string,
   paymentService: any,
-  tenantPaymentConfigService: any,
+  tenantBusinessConfigService: any,
 ): Promise<string | undefined> {
   if (finalPrice <= 0) return undefined;
 
@@ -347,8 +346,8 @@ async function createDepositPayment(
     throw new Error('Online payments are not configured for this tenant');
   }
 
-  const config = await tenantPaymentConfigService.getConfig();
-  const depositPercentage = config?.deposit_percentage ? Number(config.deposit_percentage) : 50;
+  const businessConfig = await tenantBusinessConfigService.getConfig();
+  const depositPercentage = businessConfig?.deposit_percentage ? Number(businessConfig.deposit_percentage) : 50;
   const depositAmount = roundMoney(finalPrice * (depositPercentage / 100));
 
   const paymentRecord = await paymentService.paymentRepo.createPayment({
@@ -391,7 +390,7 @@ export const createReservation = async (req: Request, res: Response, next: NextF
       return res.status(400).json({ message: 'Invalid interval range' });
     }
 
-    const { reservationService, fieldService, fieldTypeDurationPriceService, pricingRuleService, paymentService, tenantPaymentConfigService } = (res.locals.services as ServiceLocator) as any;
+    const { reservationService, fieldService, fieldTypeDurationPriceService, pricingRuleService, paymentService, tenantPaymentConfigService, tenantBusinessConfigService } = (res.locals.services as ServiceLocator) as any;
 
     if (!paymentService.paymentProvider) {
       return res.status(503).json({ message: 'Online payments are not configured for this tenant' });
@@ -410,9 +409,10 @@ export const createReservation = async (req: Request, res: Response, next: NextF
       end_datetime: end.toISOString(),
       final_price: finalPrice,
       status: ReservationStatusEnum.PENDING,
+      source: ReservationSourceEnum.WEB
     });
 
-    const preferenceUrl = await createDepositPayment(created.id, finalPrice, user.email, paymentService, tenantPaymentConfigService);
+    const preferenceUrl = await createDepositPayment(created.id, finalPrice, user.email, paymentService, tenantBusinessConfigService);
 
     return res.status(201).json({ ...created, preferenceUrl });
   } catch (err) {
@@ -448,7 +448,7 @@ export const createAdminReservation = async (req: Request, res: Response, next: 
       fieldService,
       fieldTypeDurationPriceService,
       pricingRuleService,
-      tenantPaymentConfigService
+      tenantBusinessConfigService
     } = (res.locals.services as ServiceLocator) as any;
 
     const finalPrice = await calculateReservationFinalPrice(field_id, start.toISOString(), end.toISOString(), {
@@ -457,7 +457,7 @@ export const createAdminReservation = async (req: Request, res: Response, next: 
       pricingRuleService,
     });
 
-    const paymentConfig = await tenantPaymentConfigService.getConfig();
+    const paymentConfig = await tenantBusinessConfigService.getConfig();
     const depositPercentage = paymentConfig?.deposit_percentage ? Number(paymentConfig.deposit_percentage) : 50;
 
     const downPaymentAmount = roundMoney((finalPrice * depositPercentage) / 100);
@@ -530,10 +530,10 @@ export const createFixedAdminReservation = async (req: Request, res: Response, n
       fieldService,
       fieldTypeDurationPriceService,
       pricingRuleService,
-      tenantPaymentConfigService
+      tenantBusinessConfigService
     } = (res.locals.services as ServiceLocator) as any;
 
-    const paymentConfig = await tenantPaymentConfigService.getConfig();
+    const paymentConfig = await tenantBusinessConfigService.getConfig();
     const depositPercentage = paymentConfig?.deposit_percentage ? Number(paymentConfig.deposit_percentage) : 50;
 
     const payloads: any[] = [];

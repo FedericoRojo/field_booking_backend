@@ -5,6 +5,7 @@ const SQL = `
 CREATE TYPE role_enum AS ENUM ('BASIC', 'ADMIN');
 CREATE TYPE reservation_status_enum AS ENUM ('PENDING', 'CONFIRMED', 'CANCELLED', 'NO_SHOW', 'ATTENDED');
 CREATE TYPE payment_status AS ENUM ('PAID', 'PENDING', 'FAILED', 'REFUNDED', 'CANCELLED');
+CREATE TYPE payment_type_enum AS ENUM ('deposit', 'remaining');
 
 CREATE TABLE "User" (
   id            SERIAL PRIMARY KEY,
@@ -120,10 +121,30 @@ CREATE TABLE "TenantPaymentConfig" (
   mp_webhook_secret   TEXT NOT NULL DEFAULT '',
   frontend_url        TEXT NOT NULL DEFAULT 'http://localhost:5173',
   backend_url         TEXT NOT NULL DEFAULT 'http://localhost:3001',
-  deposit_percentage  NUMERIC(5,2) NOT NULL DEFAULT 50,
   is_active           BOOLEAN NOT NULL DEFAULT false,
   created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE "TenantProfile" (
+  id          SERIAL PRIMARY KEY,
+  name        VARCHAR(100) NOT NULL,
+  logo_url    TEXT,
+  address     VARCHAR(255),
+  phone       VARCHAR(30),
+  timezone    VARCHAR(60) NOT NULL DEFAULT 'America/Argentina/Buenos_Aires',
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE "TenantBusinessConfig" (
+  id                               SERIAL PRIMARY KEY,
+  min_booking_anticipation_minutes INTEGER NOT NULL DEFAULT 60,
+  max_booking_anticipation_days    INTEGER NOT NULL DEFAULT 30,
+  min_cancellation_hours           INTEGER NOT NULL DEFAULT 24,
+  deposit_percentage               NUMERIC(5,2) NOT NULL DEFAULT 50,
+  created_at                       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at                       TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE TABLE "PaymentMethod" (
@@ -140,7 +161,8 @@ CREATE TABLE "Payment" (
    paid_at         TIMESTAMPTZ,
    method_id       INTEGER NOT NULL REFERENCES "PaymentMethod"(id),
    status payment_status NOT NULL DEFAULT 'PENDING',  
-   external_reference TEXT
+   external_reference TEXT,
+   type payment_type_enum NOT NULL
 );
 
 CREATE TABLE "WhatsAppConversationSession" (
@@ -179,25 +201,25 @@ ON CONFLICT (id) DO NOTHING;
 `;
 
 async function main() {
-    console.log("Seeding database...");
-    const client = new Client({
-        connectionString: `postgresql://${process.env.DB_USER}:${process.env.DB_PASSWORD}@${process.env.DB_HOST}:${process.env.DB_PORT}/${process.env.DB_DATABASE}`,
-    });
-    await client.connect();
+  console.log("Seeding database...");
+  const client = new Client({
+    connectionString: `postgresql://${process.env.DB_USER}:${process.env.DB_PASSWORD}@${process.env.DB_HOST}:${process.env.DB_PORT}/${process.env.DB_DATABASE}`,
+  });
+  await client.connect();
 
-    // 1. Resolve tenant from .env or default to localhost
-    const tenant = process.env.DEFAULT_TENANT || 'localhost';
-    console.log(`Setting up schema for tenant: "${tenant}"`);
+  // 1. Resolve tenant from .env or default to localhost
+  const tenant = process.env.DEFAULT_TENANT || 'localhost';
+  console.log(`Setting up schema for tenant: "${tenant}"`);
 
-    // 2. Create schema and set search path
-    await client.query(`CREATE SCHEMA IF NOT EXISTS "${tenant}"`);
-    await client.query(`SET search_path TO "${tenant}", public`);
+  // 2. Create schema and set search path
+  await client.query(`CREATE SCHEMA IF NOT EXISTS "${tenant}"`);
+  await client.query(`SET search_path TO "${tenant}", public`);
 
-    // 3. Execute all DDL inside the tenant's schema
-    await client.query(SQL);
-    
-    await client.end();
-    console.log(`Database initialized successfully for tenant "${tenant}"!`);
+  // 3. Execute all DDL inside the tenant's schema
+  await client.query(SQL);
+
+  await client.end();
+  console.log(`Database initialized successfully for tenant "${tenant}"!`);
 }
 
 main();

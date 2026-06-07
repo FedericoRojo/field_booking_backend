@@ -2,7 +2,7 @@ import 'dotenv/config'
 import express from 'express'
 import cookieParser from 'cookie-parser'
 import passport from 'passport'
-import {configurePassport } from './config/passport'
+import { configurePassport } from './config/passport'
 import authRouter from './presentation/routes/authRouter';
 import availabilityRouter from './presentation/routes/availabilityRouter';
 import fieldRouter from './presentation/routes/fieldRouter';
@@ -11,7 +11,7 @@ import fieldTypeDurationPriceRouter from './presentation/routes/fieldTypeDuratio
 import reservationRouter from './presentation/routes/reservationRouter';
 import pricingRuleRouter from './presentation/routes/pricingRuleRouter';
 import paymentRouter from './presentation/routes/paymentRouter';
-import tenantPaymentConfigRouter from './presentation/routes/tenantPaymentConfigRouter';
+import tenantRouter from './presentation/routes/tenantRouter';
 import metricsRouter from './presentation/routes/metricsRouter';
 import { openDbConnection, closeDbConnection } from './middlewares/db'
 import { resolveTenant } from './middlewares/resolveTenant'
@@ -69,10 +69,10 @@ app.use('/field-type-duration-price', fieldTypeDurationPriceRouter);
 app.use('/reservation', reservationRouter);
 app.use('/pricing-rule', pricingRuleRouter);
 app.use('/payment', paymentRouter);
-app.use('/tenant-payment-config', tenantPaymentConfigRouter);
+app.use('/tenant', tenantRouter);
 app.use('/metrics', metricsRouter);
 
 app.use(closeDbConnection);
 
-const PORT = process.env.PORT || 3001 
+const PORT = process.env.PORT || 3001
 app.listen(PORT, () => console.log(`Listening on PORT: ${PORT}`))

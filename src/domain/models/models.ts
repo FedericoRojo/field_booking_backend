@@ -186,8 +186,28 @@ export interface TenantPaymentConfig {
   mp_webhook_secret: string;     // Encrypted in DB, decrypted at runtime
   frontend_url: string;          // Tenant-specific frontend URL (for back_urls)
   backend_url: string;           // Backend URL (for notification_url)
-  deposit_percentage: number;    // Deposit percentage (default 50)
   is_active: boolean;            // Whether online payments are enabled
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TenantProfile {
+  id: number;
+  name: string;
+  logo_url: string | null;
+  address: string | null;
+  phone: string | null;
+  timezone: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TenantBusinessConfig {
+  id: number;
+  min_booking_anticipation_minutes: number;
+  max_booking_anticipation_days: number;
+  min_cancellation_hours: number;
+  deposit_percentage: number;    // Deposit percentage charged as a down payment
   created_at: string;
   updated_at: string;
 }

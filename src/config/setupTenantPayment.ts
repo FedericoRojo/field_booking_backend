@@ -11,12 +11,11 @@ const accessToken = args[1];
 const webhookSecret = args[2];
 const frontendUrl = args[3] || 'http://localhost:5173';
 const backendUrl = args[4] || 'http://localhost:3001';
-const depositPercentage = args[5] ? Number(args[5]) : 50;
 
 if (!tenant || !accessToken || !webhookSecret) {
   console.error('Uso incorrecto del script.');
-  console.error('Comando: npx ts-node src/config/setupTenantPayment.ts <tenant> <access_token> <webhook_secret> [frontend_url] [backend_url] [deposit_percentage]');
-  console.error('Ejemplo: npx ts-node src/config/setupTenantPayment.ts localhost APP_USR-123... secret123... http://localhost:5173 http://localhost:3001 20');
+  console.error('Comando: npx ts-node src/config/setupTenantPayment.ts <tenant> <access_token> <webhook_secret> [frontend_url] [backend_url]');
+  console.error('Ejemplo: npx ts-node src/config/setupTenantPayment.ts localhost APP_USR-123... secret123... http://localhost:5173 http://localhost:3001');
   process.exit(1);
 }
 
@@ -43,7 +42,6 @@ async function main() {
       mp_webhook_secret: webhookSecret,
       frontend_url: frontendUrl,
       backend_url: backendUrl,
-      deposit_percentage: depositPercentage,
       is_active: true,
     });
 
@@ -51,9 +49,8 @@ async function main() {
     console.log('Datos guardados:');
     console.log(` - Frontend URL: ${config.frontend_url}`);
     console.log(` - Backend URL:  ${config.backend_url}`);
-    console.log(` - Seña:         ${config.deposit_percentage}%`);
     console.log(` - Estado:       ${config.is_active ? 'Activo' : 'Inactivo'}`);
-    
+    console.log('Nota: el porcentaje de seña se configura con setupTenantProfile.ts');
   } catch (err) {
     console.error('Error al guardar la configuración:', err);
   } finally {

@@ -38,14 +38,13 @@ export class TenantPaymentConfigRepositorySQL implements ITenantPaymentConfigRep
     const result = await this.db.query(
       `INSERT INTO "TenantPaymentConfig" (
         mp_access_token, mp_webhook_secret, frontend_url, backend_url,
-        deposit_percentage, is_active
-      ) VALUES ($1, $2, $3, $4, $5, $6)
+        is_active
+      ) VALUES ($1, $2, $3, $4, $5)
       ON CONFLICT (id) DO UPDATE SET
         mp_access_token    = COALESCE(EXCLUDED.mp_access_token, "TenantPaymentConfig".mp_access_token),
         mp_webhook_secret  = COALESCE(EXCLUDED.mp_webhook_secret, "TenantPaymentConfig".mp_webhook_secret),
         frontend_url       = COALESCE(EXCLUDED.frontend_url, "TenantPaymentConfig".frontend_url),
         backend_url        = COALESCE(EXCLUDED.backend_url, "TenantPaymentConfig".backend_url),
-        deposit_percentage = COALESCE(EXCLUDED.deposit_percentage, "TenantPaymentConfig".deposit_percentage),
         is_active          = COALESCE(EXCLUDED.is_active, "TenantPaymentConfig".is_active),
         updated_at         = NOW()
       RETURNING *`,
@@ -54,7 +53,6 @@ export class TenantPaymentConfigRepositorySQL implements ITenantPaymentConfigRep
         toStore.mp_webhook_secret ?? null,
         toStore.frontend_url ?? 'http://localhost:5173',
         toStore.backend_url ?? 'http://localhost:3001',
-        toStore.deposit_percentage ?? 50,
         toStore.is_active ?? false,
       ],
     );

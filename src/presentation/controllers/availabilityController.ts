@@ -33,8 +33,8 @@ export const listAvailabilities = async (req: Request, res: Response, next: Next
 };
 
 export const createAvailability = async (
-  req:  Request<{}, {}, CreateAvailabilityDTO>, 
-  res:  Response,
+  req: Request<{}, {}, CreateAvailabilityDTO>,
+  res: Response,
   next: NextFunction
 ) => {
   try {
@@ -94,7 +94,7 @@ export const updateAvailability = async (
       }
       normalizedUpdates.end_datetime = toUtcIso(normalizedUpdates.end_datetime);
     }
-    
+
     const updated = await availabilityService.update(id, normalizedUpdates);
 
     if (!updated) {
@@ -126,7 +126,7 @@ export const deleteAvailability = async (
     const { availabilityService } = (res.locals.services as ServiceLocator);
 
     const deleted = await availabilityService.delete(id);
-    
+
     if (!deleted) {
       return res.status(404).json({ message: 'Availability not found' });
     }

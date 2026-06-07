@@ -17,7 +17,7 @@ type ReservationRow = {
 };
 
 export class AvailabilityRepositorySQL implements IAvailabilityRepository {
-    constructor(private db: QueryRunner) {}
+    constructor(private db: QueryRunner) { }
 
     private async validateReservationsCovered(fieldId: number): Promise<void> {
         const uncovered = await this.db.query(
@@ -203,10 +203,10 @@ export class AvailabilityRepositorySQL implements IAvailabilityRepository {
             overlapQuery,
             [availability.field_id, availability.start_datetime, availability.end_datetime]
         );
+
         if (overlap.rowCount > 0) {
             throw new Error('Availability overlaps with an existing one for this field');
         }
-
         try {
             await this.db.query('BEGIN');
 

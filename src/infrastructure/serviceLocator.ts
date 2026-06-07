@@ -29,6 +29,12 @@ import { TenantPaymentConfig } from "../domain/models/models";
 import { IMetricsRepository } from "../domain/metrics/IMetricsRepository";
 import { MetricsRepositorySQL } from "../repositories/metrics/MetricsRepositorySQL";
 import { metricsServiceFactory } from "../repositories/metrics/metricsServiceFactory";
+import { ITenantProfileRepository } from "../domain/tenantProfile/ITenantProfileRepository";
+import { TenantProfileRepositorySQL } from "../repositories/tenantProfile/TenantProfileRepositorySQL";
+import { tenantProfileServiceFactory } from "../repositories/tenantProfile/tenantProfileServiceFactory";
+import { ITenantBusinessConfigRepository } from "../domain/tenantBusinessConfig/ITenantBusinessConfigRepository";
+import { TenantBusinessConfigRepositorySQL } from "../repositories/tenantBusinessConfig/TenantBusinessConfigRepositorySQL";
+import { tenantBusinessConfigServiceFactory } from "../repositories/tenantBusinessConfig/tenantBusinessConfigServiceFactory";
 
 export type ServiceLocator = {
     userService: IUserRepository
@@ -40,6 +46,8 @@ export type ServiceLocator = {
     pricingRuleService: IPricingRuleRepository
     paymentService: PaymentService
     tenantPaymentConfigService: ITenantPaymentConfigRepository
+    tenantProfileService: ITenantProfileRepository
+    tenantBusinessConfigService: ITenantBusinessConfigRepository
     metricsService: IMetricsRepository
 }
 
@@ -59,6 +67,8 @@ export function createServiceLocator(
     const pricingRuleRepo = new PricingRuleRepositorySQL(dbClient);
     const paymentRepo = new PaymentRepositorySQL(dbClient);
     const tenantPaymentConfigRepo = new TenantPaymentConfigRepositorySQL(dbClient);
+    const tenantProfileRepo = new TenantProfileRepositorySQL(dbClient);
+    const tenantBusinessConfigRepo = new TenantBusinessConfigRepositorySQL(dbClient);
     const metricsRepo = new MetricsRepositorySQL(dbClient);
 
     // Create MercadoPago provider only if the tenant has payment config
@@ -81,6 +91,8 @@ export function createServiceLocator(
       pricingRuleService: pricingRuleServiceFactory(pricingRuleRepo),
       paymentService: paymentServiceFactory(paymentRepo, paymentProvider as any),
       tenantPaymentConfigService: tenantPaymentConfigServiceFactory(tenantPaymentConfigRepo),
+      tenantProfileService: tenantProfileServiceFactory(tenantProfileRepo),
+      tenantBusinessConfigService: tenantBusinessConfigServiceFactory(tenantBusinessConfigRepo),
       metricsService: metricsServiceFactory(metricsRepo),
     };
   } else{
