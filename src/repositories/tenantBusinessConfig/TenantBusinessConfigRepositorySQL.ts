@@ -29,7 +29,7 @@ export class TenantBusinessConfigRepositorySQL implements ITenantBusinessConfigR
         data.min_booking_anticipation_minutes ?? 60,
         data.max_booking_anticipation_days ?? 30,
         data.min_cancellation_hours ?? 24,
-        data.deposit_percentage ?? 50,
+        data.deposit_percentage,
       ],
     );
 

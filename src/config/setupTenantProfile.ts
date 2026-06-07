@@ -16,7 +16,7 @@ const timezone                  = args[5] || 'America/Argentina/Buenos_Aires';
 const minAnticipationMinutes    = args[6] ? Number(args[6]) : 60;
 const maxAnticipationDays       = args[7] ? Number(args[7]) : 30;
 const minCancellationHours      = args[8] ? Number(args[8]) : 24;
-const depositPercentage         = args[9] ? Number(args[9]) : 50;
+const depositPercentage         = args[9] ? Number(args[9]) : undefined;
 
 if (!tenant || !name) {
   console.error('Uso incorrecto del script.');

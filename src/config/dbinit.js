@@ -91,7 +91,7 @@ CREATE TABLE "Reservation" (
   end_datetime              TIMESTAMPTZ NOT NULL,
   final_price               NUMERIC(10,2) NOT NULL CHECK (final_price >= 0),
   status                    reservation_status_enum NOT NULL DEFAULT 'PENDING',
-  source                    TEXT NOT NULL DEFAULT 'WEB' CHECK (source IN ('WEB', 'WHATSAPP', 'MANUAL')),
+  source                    TEXT NOT NULL DEFAULT 'WEB' CHECK (source IN ('WEB', 'MANUAL')),
   created_at                TIMESTAMPTZ NOT NULL DEFAULT now(),
 
   -- Cancellation info
@@ -142,7 +142,7 @@ CREATE TABLE "TenantBusinessConfig" (
   min_booking_anticipation_minutes INTEGER NOT NULL DEFAULT 60,
   max_booking_anticipation_days    INTEGER NOT NULL DEFAULT 30,
   min_cancellation_hours           INTEGER NOT NULL DEFAULT 24,
-  deposit_percentage               NUMERIC(5,2) NOT NULL DEFAULT 50,
+  deposit_percentage               NUMERIC(5,2) NOT NULL,
   created_at                       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at                       TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -165,32 +165,10 @@ CREATE TABLE "Payment" (
    type payment_type_enum NOT NULL
 );
 
-CREATE TABLE "WhatsAppConversationSession" (
-  id                        SERIAL PRIMARY KEY,
-  client_phone              VARCHAR(20) NOT NULL CHECK (client_phone ~ '^[0-9]{8,20}$'),
-  state                     TEXT NOT NULL DEFAULT 'IDLE',
-  context                   JSONB NOT NULL DEFAULT '{}'::jsonb,
-  expires_at                TIMESTAMPTZ NOT NULL,
-  last_processed_message_id TEXT,
-  created_at                TIMESTAMPTZ NOT NULL DEFAULT now(),
-  updated_at                TIMESTAMPTZ NOT NULL DEFAULT now(),
-  UNIQUE (client_phone)
-);
-
-CREATE TABLE "WhatsAppInboundMessage" (
-  id           SERIAL PRIMARY KEY,
-  message_id   TEXT NOT NULL UNIQUE,
-  client_phone VARCHAR(20) NOT NULL CHECK (client_phone ~ '^[0-9]{8,20}$'),
-  message_type TEXT,
-  processed_at TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-
 
 CREATE INDEX idx_user_email ON "User"(email);
 CREATE UNIQUE INDEX ux_user_email_lower ON "User"(LOWER(email));
 CREATE UNIQUE INDEX ux_user_phone ON "User"(phone) WHERE phone IS NOT NULL;
-CREATE INDEX idx_whatsapp_session_expires_at ON "WhatsAppConversationSession"(expires_at);
-CREATE INDEX idx_whatsapp_inbound_client_phone ON "WhatsAppInboundMessage"(client_phone);
 CREATE INDEX idx_reservation_field_interval ON "Reservation"(field_id, start_datetime, end_datetime);
 CREATE INDEX idx_reservation_user ON "Reservation"(user_id);
 

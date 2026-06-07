@@ -347,7 +347,10 @@ async function createDepositPayment(
   }
 
   const businessConfig = await tenantBusinessConfigService.getConfig();
-  const depositPercentage = businessConfig?.deposit_percentage ? Number(businessConfig.deposit_percentage) : 50;
+  if (businessConfig?.deposit_percentage === undefined || businessConfig?.deposit_percentage === null) {
+    throw new Error("Deposit Percentage no defined");
+  }
+  const depositPercentage = Number(businessConfig.deposit_percentage);
   const depositAmount = roundMoney(finalPrice * (depositPercentage / 100));
 
   const paymentRecord = await paymentService.paymentRepo.createPayment({
@@ -458,7 +461,10 @@ export const createAdminReservation = async (req: Request, res: Response, next: 
     });
 
     const paymentConfig = await tenantBusinessConfigService.getConfig();
-    const depositPercentage = paymentConfig?.deposit_percentage ? Number(paymentConfig.deposit_percentage) : 50;
+    if (paymentConfig?.deposit_percentage === undefined || paymentConfig?.deposit_percentage === null) {
+      throw new Error("Deposit Percentage no defined");
+    }
+    const depositPercentage = Number(paymentConfig.deposit_percentage);
 
     const downPaymentAmount = roundMoney((finalPrice * depositPercentage) / 100);
     const remainingAmount = roundMoney(finalPrice - downPaymentAmount);
@@ -534,7 +540,10 @@ export const createFixedAdminReservation = async (req: Request, res: Response, n
     } = (res.locals.services as ServiceLocator) as any;
 
     const paymentConfig = await tenantBusinessConfigService.getConfig();
-    const depositPercentage = paymentConfig?.deposit_percentage ? Number(paymentConfig.deposit_percentage) : 50;
+    if (paymentConfig?.deposit_percentage === undefined || paymentConfig?.deposit_percentage === null) {
+      throw new Error("Deposit Percentage no defined");
+    }
+    const depositPercentage = Number(paymentConfig.deposit_percentage);
 
     const payloads: any[] = [];
 

@@ -9,8 +9,6 @@ declare module 'express-serve-static-core' {
   interface Response {
     locals: {
       tenant: string;
-      tenantResolutionSource?: 'host' | 'whatsapp_phone_number';
-      whatsappPhoneNumberId?: string;
       dbClient: any;
       services: ServiceLocator
     }
