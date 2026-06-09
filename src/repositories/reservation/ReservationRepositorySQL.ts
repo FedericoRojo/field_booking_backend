@@ -84,6 +84,12 @@ export class ReservationRepositorySQL implements IReservationRepository {
     }
   }
 
+  private chequearNumeroTelefono(phone: string): void {
+    if (!/^[0-9]{8,20}$/.test(phone)) {
+      throw new Error('El número de teléfono debe contener entre 8 y 20 dígitos numéricos');
+    }
+  }
+
   private async validateBookingAnticipation(startsAt: Date): Promise<void> {
     const configRes = await this.db.query('SELECT max_booking_anticipation_days, min_booking_anticipation_minutes FROM "TenantBusinessConfig" LIMIT 1');
     const maxDays = configRes.rowCount > 0 && configRes.rows[0].max_booking_anticipation_days != null
@@ -237,6 +243,8 @@ export class ReservationRepositorySQL implements IReservationRepository {
 
       const createdReservation = created.rows[0];
 
+      this.chequearNumeroTelefono(payload.guestData.phone);
+
       await this.db.query(
         `INSERT INTO "GuestData" (reservation_id, name, phone) VALUES ($1, $2, $3)`,
         [createdReservation.id, payload.guestData.name, payload.guestData.phone]
@@ -301,6 +309,8 @@ export class ReservationRepositorySQL implements IReservationRepository {
           );
 
           const createdReservation = created.rows[0];
+
+          this.chequearNumeroTelefono(payload.guestData.phone);
 
           await this.db.query(
             `INSERT INTO "GuestData" (reservation_id, name, phone) VALUES ($1, $2, $3)`,

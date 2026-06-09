@@ -19,6 +19,7 @@ const RESERVATION_DOMAIN_ERRORS = new Set([
   'Requested interval is outside availability windows',
   'Cannot reserve a past interval',
   'No price configured for selected duration',
+  'El número de teléfono debe contener entre 8 y 20 dígitos numéricos'
 ]);
 
 
