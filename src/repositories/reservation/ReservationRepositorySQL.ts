@@ -380,23 +380,35 @@ export class ReservationRepositorySQL implements IReservationRepository {
     return res.rows;
   }
 
-  async getAllByUserPaginated(userId: number, page: number, limit: number): Promise<PaginatedResult<Reservation>> {
+  async getAllByUserPaginated(userId: number, page: number, limit: number, status?: string): Promise<PaginatedResult<Reservation>> {
     const offset = (page - 1) * limit;
 
-    const [countResult, dataResult] = await Promise.all([
-      this.db.query(
-        'SELECT COUNT(*) AS total FROM "Reservation" WHERE user_id = $1',
-        [userId],
-      ),
-      this.db.query(
-        `SELECT * FROM "Reservation" 
-         WHERE user_id = $1 
+    const queryParams: any[] = [userId];
+    let statusFilterCount = '';
+    if (status) {
+      queryParams.push(status);
+      statusFilterCount = ' AND status = $2';
+    }
+
+    const countQuery = `SELECT COUNT(*) AS total FROM "Reservation" WHERE user_id = $1${statusFilterCount}`;
+
+    const selectParams: any[] = [userId, limit, offset];
+    let statusFilterSelect = '';
+    if (status) {
+      selectParams.push(status);
+      statusFilterSelect = ` AND status = $4`;
+    }
+
+    const dataQuery = `SELECT * FROM "Reservation" 
+         WHERE user_id = $1${statusFilterSelect}
          ORDER BY 
            CASE WHEN status IN ('CONFIRMED', 'PENDING') THEN 0 ELSE 1 END ASC,
            start_datetime ASC 
-         LIMIT $2 OFFSET $3`,
-        [userId, limit, offset],
-      ),
+         LIMIT $2 OFFSET $3`;
+
+    const [countResult, dataResult] = await Promise.all([
+      this.db.query(countQuery, queryParams),
+      this.db.query(dataQuery, selectParams),
     ]);
     return {
       data: dataResult.rows,

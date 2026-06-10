@@ -90,7 +90,8 @@ export const listReservations = async (req: Request, res: Response, next: NextFu
 
     const page = Math.max(1, parseInt(req.query.page as string, 10) || 1);
     const limit = Math.min(50, Math.max(1, parseInt(req.query.limit as string, 10) || 5));
-    const result = await reservationService.getAllByUserPaginated(user.id, page, limit);
+    const status = req.query.status as string | undefined;
+    const result = await reservationService.getAllByUserPaginated(user.id, page, limit, status);
 
     // Fetch all payments for the current page in a single query (avoid N+1).
     const { paymentService } = (res.locals.services as ServiceLocator) as any;
