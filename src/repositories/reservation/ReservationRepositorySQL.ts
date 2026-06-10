@@ -5,7 +5,7 @@ import { AdminScheduleRow, CreateIntervalReservationPayload, CreateAdminManualRe
 export class ReservationRepositorySQL implements IReservationRepository {
   constructor(private db: QueryRunner) { }
 
-  private intervalIsCoveredByWindows(
+  intervalIsCoveredByWindows(
     windows: Array<{ start_datetime: string; end_datetime: string }>,
     intervalStart: Date,
     intervalEnd: Date,
@@ -34,7 +34,7 @@ export class ReservationRepositorySQL implements IReservationRepository {
     return cursor >= targetEnd;
   }
 
-  private chooseOwningAvailabilityId(
+  chooseOwningAvailabilityId(
     windows: Array<{ id: number; start_datetime: string; end_datetime: string }>,
     intervalStart: Date,
     intervalEnd: Date,

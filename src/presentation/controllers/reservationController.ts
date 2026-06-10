@@ -2,14 +2,8 @@ import { Request, Response, NextFunction } from 'express';
 import { ServiceLocator } from '../../infrastructure/serviceLocator';
 import { PaymentMethodId, ReservationStatusEnum, PaymentStatusEnum, ReservationSourceEnum, PaymentTypeEnum } from '../../domain/models/models';
 import { computePaymentSummary } from '../../utils/paymentSummaryUtils';
-
-type PricingRuleLike = {
-  field_type_id: number;
-  day_of_week: number;
-  start_time: string;
-  end_time: string;
-  discount_percentage: number;
-};
+import { computeFinalPriceFromBase, PricingRuleLike } from '../../utils/pricingUtils';
+import { createDepositPayment, calculateDepositAmount, calculateRemainingBalance } from '../../utils/depositUtils';
 
 /** Domain errors thrown by the service layer that map to HTTP 400. */
 const RESERVATION_DOMAIN_ERRORS = new Set([
@@ -22,19 +16,6 @@ const RESERVATION_DOMAIN_ERRORS = new Set([
   'El número de teléfono debe contener entre 8 y 20 dígitos numéricos'
 ]);
 
-
-function getIsoDayOfWeekFromDate(date: Date): number {
-  const day = date.getUTCDay();
-  return day === 0 ? 7 : day;
-}
-
-function getUtcTimeHHMMSS(date: Date): string {
-  return `${String(date.getUTCHours()).padStart(2, '0')}:${String(date.getUTCMinutes()).padStart(2, '0')}:${String(date.getUTCSeconds()).padStart(2, '0')}`;
-}
-
-function roundMoney(value: number): number {
-  return Math.round((value + Number.EPSILON) * 100) / 100;
-}
 
 function toValidTimestampOrZero(value: unknown): number {
   const timestamp = new Date(String(value ?? '')).getTime();
@@ -55,22 +36,6 @@ function isRowMoreRecent(candidate: any, current: any): boolean {
   }
 
   return toNumberOrZero(candidate?.reservation_id) > toNumberOrZero(current?.reservation_id);
-}
-
-function computeFinalPriceFromBase(basePrice: number, startDatetime: Date, pricingRules: PricingRuleLike[]): number {
-  const isoDay = getIsoDayOfWeekFromDate(startDatetime);
-  const hhmmss = getUtcTimeHHMMSS(startDatetime);
-
-  const applicableRule = pricingRules.find(
-    (rule) =>
-      Number(rule.day_of_week) === isoDay &&
-      hhmmss >= rule.start_time &&
-      hhmmss < rule.end_time,
-  );
-
-  const discountPercentage = Number(applicableRule?.discount_percentage ?? 0);
-  const discounted = basePrice * (100 - discountPercentage) / 100;
-  return Math.max(0, roundMoney(discounted));
 }
 
 async function calculateReservationFinalPrice(
@@ -330,50 +295,7 @@ export const getAdminUserByEmail = async (req: Request, res: Response, next: Nex
   }
 };
 
-/**
- * Creates a deposit payment record and returns the MercadoPago preference URL.
- * Returns `undefined` when the reservation is free (finalPrice === 0).
- */
-async function createDepositPayment(
-  reservationId: number,
-  finalPrice: number,
-  payerEmail: string,
-  paymentService: any,
-  tenantBusinessConfigService: any,
-): Promise<string | undefined> {
-  if (finalPrice <= 0) return undefined;
-
-  if (!paymentService.paymentProvider) {
-    throw new Error('Online payments are not configured for this tenant');
-  }
-
-  const businessConfig = await tenantBusinessConfigService.getConfig();
-  if (businessConfig?.deposit_percentage === undefined || businessConfig?.deposit_percentage === null) {
-    throw new Error("Deposit Percentage no defined");
-  }
-  const depositPercentage = Number(businessConfig.deposit_percentage);
-  const depositAmount = roundMoney(finalPrice * (depositPercentage / 100));
-
-  const paymentRecord = await paymentService.paymentRepo.createPayment({
-    reservation_id: reservationId,
-    amount: depositAmount,
-    paid_at: null,
-    method_id: PaymentMethodId.ONLINE,
-    status: PaymentStatusEnum.PENDING,
-    external_reference: '',
-    type: PaymentTypeEnum.DEPOSIT,
-  });
-
-  return paymentService.paymentProvider.createPaymentPreference({
-    items: [{
-      title: `Deposit for reservation #${reservationId}`,
-      unit_price: depositAmount,
-      quantity: 1,
-    }],
-    external_reference: paymentRecord.id.toString(),
-    payer_email: payerEmail,
-  });
-}
+// createDepositPayment is now imported from '../../utils/depositUtils'
 
 export const createReservation = async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -467,8 +389,8 @@ export const createAdminReservation = async (req: Request, res: Response, next: 
     }
     const depositPercentage = Number(paymentConfig.deposit_percentage);
 
-    const downPaymentAmount = roundMoney((finalPrice * depositPercentage) / 100);
-    const remainingAmount = roundMoney(finalPrice - downPaymentAmount);
+    const downPaymentAmount = calculateDepositAmount(finalPrice, depositPercentage);
+    const remainingAmount = calculateRemainingBalance(finalPrice, downPaymentAmount);
 
     const createdReservation = await reservationService.createAdminManualReservationTransaction({
       reservation: {
@@ -565,8 +487,8 @@ export const createFixedAdminReservation = async (req: Request, res: Response, n
         pricingRuleService,
       });
 
-      const downPaymentAmount = roundMoney((finalPrice * depositPercentage) / 100);
-      const remainingAmount = roundMoney(finalPrice - downPaymentAmount);
+      const downPaymentAmount = calculateDepositAmount(finalPrice, depositPercentage);
+      const remainingAmount = calculateRemainingBalance(finalPrice, downPaymentAmount);
 
       payloads.push({
         reservation: {

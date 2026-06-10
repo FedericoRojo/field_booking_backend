@@ -84,7 +84,7 @@ async function resolveInternalPaymentRecord(
  * Applies the appropriate domain state changes based on the MercadoPago
  * payment status (`approved`, `rejected`, `cancelled`).
  */
-async function handlePaymentStatusChange(
+export async function handlePaymentStatusChange(
   paymentStatus: any,
   paymentRecord: any,
   paymentService: any,
