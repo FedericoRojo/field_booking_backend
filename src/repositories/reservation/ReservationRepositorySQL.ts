@@ -389,7 +389,12 @@ export class ReservationRepositorySQL implements IReservationRepository {
         [userId],
       ),
       this.db.query(
-        'SELECT * FROM "Reservation" WHERE user_id = $1 ORDER BY start_datetime DESC LIMIT $2 OFFSET $3',
+        `SELECT * FROM "Reservation" 
+         WHERE user_id = $1 
+         ORDER BY 
+           CASE WHEN status IN ('CONFIRMED', 'PENDING') THEN 0 ELSE 1 END ASC,
+           start_datetime ASC 
+         LIMIT $2 OFFSET $3`,
         [userId, limit, offset],
       ),
     ]);
