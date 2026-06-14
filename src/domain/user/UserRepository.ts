@@ -16,4 +16,5 @@ export interface IUserRepository {
     createFromGoogleProfile(googleID: string, name: string, email: string): Promise<User | null>;
     createWithLocalAuth(name: string, email: string, phone: string, passwordHash: string, passwordSalt: string): Promise<User | null>;
     updateLocalPassword(userId: number, passwordHash: string, passwordSalt: string): Promise<void>;
+    updateProfile(userId: number, data: { name: string; phone: string }): Promise<User | null>;
 }

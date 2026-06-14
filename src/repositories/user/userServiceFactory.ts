@@ -15,5 +15,6 @@ export function userServiceFactory(repo: IUserRepository) {
         createFromGoogleProfile: (gID: string, name: string, email: string) => repo.createFromGoogleProfile(gID, name, email),
         createWithLocalAuth: (name: string, email: string, phone: string, hash: string, salt: string) => repo.createWithLocalAuth(name, email, phone, hash, salt),
         updateLocalPassword: (userId: number, hash: string, salt: string) => repo.updateLocalPassword(userId, hash, salt),
+        updateProfile: (userId: number, data: { name: string; phone: string }) => repo.updateProfile(userId, data),
     }
 }

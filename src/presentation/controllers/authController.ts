@@ -230,3 +230,49 @@ export const resetPassword: RequestHandler = async (req, res, next) => {
         next(err);
     }
 };
+
+// ── Update profile (name and phone) ─────────────────────────────────
+export const updateProfile: RequestHandler = async (req, res, next) => {
+    try {
+        if (!req.user) {
+            res.status(401).json({ error: 'Not authenticated' });
+            return;
+        }
+
+        const { name, phone } = req.body;
+
+        if (!name || typeof name !== 'string' || !name.trim()) {
+            res.status(400).json({ error: 'El nombre es requerido' });
+            return;
+        }
+
+        if (!phone || typeof phone !== 'string' || !phone.trim()) {
+            res.status(400).json({ error: 'El teléfono es requerido' });
+            return;
+        }
+
+        let normalizedPhone = '';
+        try {
+            normalizedPhone = normalizePhone(phone);
+        } catch {
+            res.status(400).json({ error: 'Formato de teléfono inválido. Se esperan entre 8 y 20 dígitos.' });
+            return;
+        }
+
+        const userService = res.locals.services.userService;
+        const userId = (req.user as any).id;
+        const updatedUser = await userService.updateProfile(userId, {
+            name: name.trim(),
+            phone: normalizedPhone,
+        });
+
+        if (!updatedUser) {
+            res.status(404).json({ error: 'Usuario no encontrado' });
+            return;
+        }
+
+        res.json({ result: updatedUser });
+    } catch (err) {
+        next(err);
+    }
+};

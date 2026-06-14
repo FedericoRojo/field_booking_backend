@@ -257,4 +257,16 @@ export class UserRepositorySQL implements IUserRepository {
             [passwordHash, passwordSalt, userId]
         );
     }
+
+    async updateProfile(userId: number, data: { name: string; phone: string }): Promise<User | null> {
+        const normalizedPhone = normalizePhone(data.phone);
+        const { rows } = await this.db.query(
+            `UPDATE "User"
+             SET name = $1, phone = $2
+             WHERE id = $3
+             RETURNING *`,
+            [data.name, normalizedPhone, userId]
+        );
+        return rows[0] ? this.mapUser(rows[0]) : null;
+    }
 }
