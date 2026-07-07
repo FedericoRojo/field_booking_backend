@@ -16,6 +16,33 @@ function isUniqueConstraintError(err: unknown): boolean {
     return typeof err === 'object' && err !== null && (err as any).code === '23505';
 }
 
+// ── Register helpers ──────────────────────────────────────────────────
+
+type RegisterParams = {
+    name: string;
+    normalizedEmail: string;
+    normalizedPhone: string;
+    password: string;
+    tenant: string;
+};
+
+async function rejectDuplicateLocalAuth(res: any): Promise<void> {
+    res.status(409).json({ error: 'Email already registered' });
+}
+
+async function createNewAccount(
+    res: any,
+    userService: any,
+    params: RegisterParams,
+): Promise<void> {
+    const { name, normalizedEmail, normalizedPhone, password, tenant } = params;
+    const { hash, salt } = await genPassword(password);
+    const user = await userService.createWithLocalAuth(name, normalizedEmail, normalizedPhone, hash, salt);
+    const token = generateJWT({ id: user!.id, tenant });
+    setAuthCookie(res, token.token);
+    res.status(201).json({ result: user });
+}
+
 // ── Local register ───────────────────────────────────────────────────
 export const register: RequestHandler = async (req, res, next) => {
     try {
@@ -37,24 +64,21 @@ export const register: RequestHandler = async (req, res, next) => {
         }
 
         const userService = res.locals.services.userService;
+        const tenant = getResolvedTenantOrThrow(res.locals);
+        const params: RegisterParams = { name, normalizedEmail, normalizedPhone, password, tenant };
 
         const existing = await userService.getByEmail(normalizedEmail);
+
         if (existing) {
-            res.status(409).json({ error: 'Email already registered' });
+            if (existing.role_id === 'ADMIN') {
+                res.status(403).json({ error: 'Cannot register using an admin email' });
+                return;
+            }
+            await rejectDuplicateLocalAuth(res);
             return;
         }
 
-        const { hash, salt } = await genPassword(password);
-        const user = await userService.createWithLocalAuth(name, normalizedEmail, normalizedPhone, hash, salt);
-
-        const tenant = getResolvedTenantOrThrow(res.locals);
-        const token = generateJWT({ id: user!.id, tenant });
-
-        setAuthCookie(res, token.token);
-
-        res.status(201).json({
-            result: user,
-        });
+        await createNewAccount(res, userService, params);
     } catch (err) {
         if (isUniqueConstraintError(err)) {
             res.status(409).json({ error: 'Identity already registered' });
@@ -63,6 +87,8 @@ export const register: RequestHandler = async (req, res, next) => {
         next(err);
     }
 };
+
+
 
 // ── Local login ──────────────────────────────────────────────────────
 export const login: RequestHandler = async (req, res, next) => {
@@ -230,6 +256,89 @@ export const resetPassword: RequestHandler = async (req, res, next) => {
         next(err);
     }
 };
+
+// ── Google OAuth callback (self-contained, mounted BEFORE resolveTenant) ─────
+// This handler manages its own DB connection because Google always redirects
+// to a fixed URL — the normal resolveTenant middleware can't determine the
+// tenant from the hostname alone. Instead, the tenant is carried in the OAuth
+// `state` parameter. Follows the same pattern as handleMercadoPagoWebhook.
+import { Request, Response, NextFunction } from 'express';
+import passport from 'passport';
+import { pool } from '../../infrastructure/db';
+import { UserRepositorySQL } from '../../repositories/user/UserRepositorySQL';
+import { userServiceFactory } from '../../repositories/user/userServiceFactory';
+import { TenantProfileRepositorySQL } from '../../repositories/tenantProfile/TenantProfileRepositorySQL';
+
+const TENANT_NAME_REGEX = /^[a-z0-9_]{1,63}$/;
+
+function quotePgIdentifier(identifier: string): string {
+    return `"${identifier.replace(/"/g, '""')}"`;
+}
+
+export const handleGoogleCallback = async (req: Request, res: Response, next: NextFunction) => {
+    const fallbackFrontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
+    let client: any = null;
+
+    try {
+        // 1. Extract and validate tenant from the OAuth `state` parameter
+        const tenant = String(req.query.state || '').trim().toLowerCase();
+        if (!tenant || !TENANT_NAME_REGEX.test(tenant)) {
+            res.redirect(`${fallbackFrontendUrl}/login?error=invalid_tenant`);
+            return;
+        }
+
+        // 2. Open DB connection and set tenant schema
+        client = await pool.connect();
+        await client.query(`SET search_path TO ${quotePgIdentifier(tenant)}, public`);
+
+        // 3. Build services manually (same as openDbConnection middleware would)
+        const userRepo = new UserRepositorySQL(client);
+        const userService = userServiceFactory(userRepo);
+        const tenantProfileRepo = new TenantProfileRepositorySQL(client);
+
+        // 4. Make services available for the Google Passport strategy callback
+        res.locals.tenant = tenant;
+        res.locals.services = { userService };
+
+        // 5. Run passport.authenticate('google') programmatically
+        await new Promise<void>((resolve, reject) => {
+            passport.authenticate('google', { session: false, failureRedirect: `${fallbackFrontendUrl}/login?error=google_auth_failed` },
+                (err: any, user: any) => {
+                    if (err) return reject(err);
+                    if (!user) {
+                        res.redirect(`${fallbackFrontendUrl}/login?error=google_auth_failed`);
+                        return resolve();
+                    }
+                    req.user = user;
+                    resolve();
+                }
+            )(req, res, next);
+        });
+
+        // If passport already redirected (failure), stop here
+        if (res.headersSent) return;
+
+        // 6. Generate JWT and set auth cookie
+        const user = req.user as any;
+        const token = generateJWT({ id: user.id, tenant });
+        setAuthCookie(res, token.token);
+
+        // 7. Read frontend_url from TenantProfile for the redirect
+        const tenantProfile = await tenantProfileRepo.getProfile();
+        const frontendUrl = tenantProfile?.frontend_url || fallbackFrontendUrl;
+
+        // 8. Redirect to the tenant's frontend
+        res.redirect(`${frontendUrl}/auth/google/success`);
+    } catch (err) {
+        console.error('[Google OAuth Callback] Error:', err);
+        if (!res.headersSent) {
+            res.redirect(`${fallbackFrontendUrl}/login?error=google_auth_error`);
+        }
+    } finally {
+        if (client) client.release();
+    }
+};
+
 
 // ── Update profile (name and phone) ─────────────────────────────────
 export const updateProfile: RequestHandler = async (req, res, next) => {

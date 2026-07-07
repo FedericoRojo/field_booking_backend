@@ -13,16 +13,17 @@ const address                   = args[2] || null;
 const phone                     = args[3] || null;
 const logoUrl                   = args[4] || null;
 const timezone                  = args[5] || 'America/Argentina/Buenos_Aires';
-const minAnticipationMinutes    = args[6] ? Number(args[6]) : 60;
-const maxAnticipationDays       = args[7] ? Number(args[7]) : 30;
-const minCancellationHours      = args[8] ? Number(args[8]) : 24;
-const depositPercentage         = args[9] ? Number(args[9]) : undefined;
+const frontendUrl               = args[6] || null;
+const minAnticipationMinutes    = args[7] ? Number(args[7]) : 60;
+const maxAnticipationDays       = args[8] ? Number(args[8]) : 30;
+const minCancellationHours      = args[9] ? Number(args[9]) : 24;
+const depositPercentage         = args[10] ? Number(args[10]) : undefined;
 
 if (!tenant || !name) {
   console.error('Uso incorrecto del script.');
   console.error(
     'Comando: npx ts-node src/config/setupTenantProfile.ts ' +
-    '<tenant> <name> [address] [phone] [logo_url] [timezone] ' +
+    '<tenant> <name> [address] [phone] [logo_url] [timezone] [frontend_url] ' +
     '[min_anticipation_minutes] [max_anticipation_days] [min_cancellation_hours] [deposit_percentage]',
   );
   console.error(
@@ -56,6 +57,7 @@ async function main() {
       phone: phone ?? undefined,
       logo_url: logoUrl ?? undefined,
       timezone,
+      frontend_url: frontendUrl ?? undefined,
     });
 
     const businessConfig = await businessConfigRepo.upsertConfig({
@@ -71,6 +73,7 @@ async function main() {
     console.log(` - Dirección: ${profile.address ?? '(no configurada)'}`);
     console.log(` - Teléfono:  ${profile.phone ?? '(no configurado)'}`);
     console.log(` - Timezone:  ${profile.timezone}`);
+    console.log(` - Frontend:  ${profile.frontend_url ?? '(no configurada)'}`);
     console.log('Configuración de negocio:');
     console.log(` - Anticipación mínima:  ${businessConfig.min_booking_anticipation_minutes} minutos`);
     console.log(` - Anticipación máxima:  ${businessConfig.max_booking_anticipation_days} días`);

@@ -36,6 +36,9 @@ export function configureJwtStrategy(passport: PassportStatic) {
                     return done(null, false);
                 }
 
+                if (!req.res) {
+                    return done(new Error('No response object found on request'), false);
+                }
                 const userService = req.res.locals.services.userService;
                 const user = await userService.getById(jwt_payload.sub)
 

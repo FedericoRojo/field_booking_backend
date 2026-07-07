@@ -11,7 +11,7 @@ export interface IUserRepository {
     getByPhone(phone: string): Promise<User | null>;
     getByProvider(provider: string, providerUserId: string): Promise<User | null>;
     linkExternalAuth(userId: number, provider: string, providerUserId: string): Promise<void>;
-    claimUserWithLocalAuth(userId: number, name: string, email: string, passwordHash: string, passwordSalt: string): Promise<User | null>;
+    claimUserWithLocalAuth(userId: number, name: string, email: string, phone: string, passwordHash: string, passwordSalt: string): Promise<User | null>;
     listLinkedAuthProviders(userId: number): Promise<LinkedAuthProvider[]>;
     createFromGoogleProfile(googleID: string, name: string, email: string): Promise<User | null>;
     createWithLocalAuth(name: string, email: string, phone: string, passwordHash: string, passwordSalt: string): Promise<User | null>;

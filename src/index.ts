@@ -54,6 +54,11 @@ app.use(express.json({
 import { handleMercadoPagoWebhook } from './presentation/controllers/paymentController';
 app.post('/payment/webhook/:tenant', handleMercadoPagoWebhook);
 
+// Google OAuth callback mounted BEFORE tenant resolution because Google
+// redirects to a fixed URL — the tenant is carried in the OAuth `state` param.
+import { handleGoogleCallback } from './presentation/controllers/authController';
+app.get('/auth/google/callback', handleGoogleCallback);
+
 app.use(resolveTenant);
 app.use(openDbConnection);
 

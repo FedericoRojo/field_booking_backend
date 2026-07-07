@@ -133,6 +133,7 @@ CREATE TABLE "TenantProfile" (
   address     VARCHAR(255),
   phone       VARCHAR(30),
   timezone    VARCHAR(60) NOT NULL DEFAULT 'America/Argentina/Buenos_Aires',
+  frontend_url TEXT,
   created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );

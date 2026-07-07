@@ -198,6 +198,7 @@ export interface TenantProfile {
   address: string | null;
   phone: string | null;
   timezone: string;
+  frontend_url: string | null;
   created_at: string;
   updated_at: string;
 }

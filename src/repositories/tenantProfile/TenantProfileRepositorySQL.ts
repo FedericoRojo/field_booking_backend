@@ -15,15 +15,16 @@ export class TenantProfileRepositorySQL implements ITenantProfileRepository {
   ): Promise<TenantProfile> {
     const result = await this.db.query(
       `INSERT INTO "TenantProfile" (
-        name, logo_url, address, phone, timezone
-      ) VALUES ($1, $2, $3, $4, $5)
+        name, logo_url, address, phone, timezone, frontend_url
+      ) VALUES ($1, $2, $3, $4, $5, $6)
       ON CONFLICT (id) DO UPDATE SET
-        name       = COALESCE(EXCLUDED.name, "TenantProfile".name),
-        logo_url   = COALESCE(EXCLUDED.logo_url, "TenantProfile".logo_url),
-        address    = COALESCE(EXCLUDED.address, "TenantProfile".address),
-        phone      = COALESCE(EXCLUDED.phone, "TenantProfile".phone),
-        timezone   = COALESCE(EXCLUDED.timezone, "TenantProfile".timezone),
-        updated_at = NOW()
+        name         = COALESCE(EXCLUDED.name, "TenantProfile".name),
+        logo_url     = COALESCE(EXCLUDED.logo_url, "TenantProfile".logo_url),
+        address      = COALESCE(EXCLUDED.address, "TenantProfile".address),
+        phone        = COALESCE(EXCLUDED.phone, "TenantProfile".phone),
+        timezone     = COALESCE(EXCLUDED.timezone, "TenantProfile".timezone),
+        frontend_url = COALESCE(EXCLUDED.frontend_url, "TenantProfile".frontend_url),
+        updated_at   = NOW()
       RETURNING *`,
       [
         data.name ?? null,
@@ -31,6 +32,7 @@ export class TenantProfileRepositorySQL implements ITenantProfileRepository {
         data.address ?? null,
         data.phone ?? null,
         data.timezone ?? 'America/Argentina/Buenos_Aires',
+        data.frontend_url ?? null,
       ],
     );
 

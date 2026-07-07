@@ -124,10 +124,12 @@ export class UserRepositorySQL implements IUserRepository {
         userId: number,
         name: string,
         email: string,
+        phone: string,
         passwordHash: string,
         passwordSalt: string,
     ): Promise<User | null> {
         const normalizedEmail = normalizeEmail(email);
+        const normalizedPhone = normalizePhone(phone);
 
         try {
             await this.db.query('BEGIN');
@@ -161,9 +163,10 @@ export class UserRepositorySQL implements IUserRepository {
             await this.db.query(
                 `UPDATE "User"
                  SET name = $1,
-                     email = $2
-                 WHERE id = $3`,
-                [name, normalizedEmail, userId],
+                     email = $2,
+                     phone = $3
+                 WHERE id = $4`,
+                [name, normalizedEmail, normalizedPhone, userId],
             );
 
             await this.db.query(
@@ -180,6 +183,7 @@ export class UserRepositorySQL implements IUserRepository {
 
         return this.getById(userId);
     }
+
 
     async listLinkedAuthProviders(userId: number): Promise<Array<{ provider: string; provider_user_id: string }>> {
         const { rows } = await this.db.query(
