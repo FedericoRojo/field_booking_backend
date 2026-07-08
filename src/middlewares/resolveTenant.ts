@@ -75,7 +75,27 @@ const allowedTenants = parseCsvSet(process.env.TENANT_ALLOWLIST).size
   : new Set<string>();
 
 export const resolveTenant: RequestHandler = (req, res, next) => {
-  const host = String(req.hostname || '').trim().toLowerCase();
+  // Prefer the Origin header so tenant is resolved from the *frontend* hostname.
+  // This is necessary when all clients share one backend URL (e.g. on Render):
+  // the Host header would always be the backend's own domain, which is useless
+  // for multi-tenant resolution. The Origin header contains the frontend URL,
+  // which is unique per tenant (e.g. client1.vercel.app, client2.vercel.app).
+  // Falls back to req.hostname for requests without an Origin (webhooks, health
+  // checks, direct API calls) so those paths continue to work unchanged.
+  let host = '';
+
+  const originHeader = req.headers.origin;
+  if (originHeader) {
+    try {
+      host = new URL(originHeader).hostname.trim().toLowerCase();
+    } catch {
+      // Malformed Origin — fall through to req.hostname
+    }
+  }
+
+  if (!host) {
+    host = String(req.hostname || '').trim().toLowerCase();
+  }
 
   if (!host) {
     res.status(400).json({ message: 'Missing hostname. Cannot resolve tenant.' });
@@ -110,6 +130,6 @@ export const resolveTenant: RequestHandler = (req, res, next) => {
   }
 
   res.locals.tenant = tenant;
-  res.locals.tenantResolutionSource = 'host';
+  res.locals.tenantResolutionSource = 'origin';
   next();
 };
