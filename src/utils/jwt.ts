@@ -3,8 +3,21 @@ import jsonwebtoken from 'jsonwebtoken';
 import fs from 'fs';
 import path from 'path';
 
-const pathToKey = path.join(__dirname, "..", "../keys/id_rsa_priv.pem");
-const PRIV_KEY = fs.readFileSync(pathToKey, "utf8");
+function getPrivateKey(): string {
+  const rootPath = path.join(process.cwd(), 'id_rsa_priv.pem');
+  const etcSecretsPath = '/etc/secrets/id_rsa_priv.pem';
+  const localKeysPath = path.join(__dirname, "..", "../keys/id_rsa_priv.pem");
+
+  if (fs.existsSync(rootPath)) {
+    return fs.readFileSync(rootPath, 'utf8');
+  }
+  if (fs.existsSync(etcSecretsPath)) {
+    return fs.readFileSync(etcSecretsPath, 'utf8');
+  }
+  return fs.readFileSync(localKeysPath, 'utf8');
+}
+
+const PRIV_KEY = getPrivateKey();
 
 function normalizeTenant(input: string): string {
   return input.trim().toLowerCase().replace(/-/g, '_');

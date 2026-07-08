@@ -3,8 +3,21 @@ import { PassportStatic } from 'passport';
 import fs from 'fs';
 import path from 'path';
 
-const pathToKey = path.join(__dirname, '../../../keys/id_rsa_pub.pem');
-const PUB_KEY: string = fs.readFileSync(pathToKey, 'utf8')
+function getPublicKey(): string {
+    const rootPath = path.join(process.cwd(), 'id_rsa_pub.pem');
+    const etcSecretsPath = '/etc/secrets/id_rsa_pub.pem';
+    const localKeysPath = path.join(__dirname, '../../../keys/id_rsa_pub.pem');
+
+    if (fs.existsSync(rootPath)) {
+        return fs.readFileSync(rootPath, 'utf8');
+    }
+    if (fs.existsSync(etcSecretsPath)) {
+        return fs.readFileSync(etcSecretsPath, 'utf8');
+    }
+    return fs.readFileSync(localKeysPath, 'utf8');
+}
+
+const PUB_KEY: string = getPublicKey();
 
 function normalizeTenant(input: unknown): string {
     return String(input || '').trim().toLowerCase().replace(/-/g, '_');
