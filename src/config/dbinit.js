@@ -180,14 +180,18 @@ ON CONFLICT (id) DO NOTHING;
 `;
 
 async function main() {
+  const tenant = process.argv[2];
+  if (!tenant) {
+    console.error("Error: Tenant name is required. Usage: node dbinit.js <tenant_name>");
+    process.exit(1);
+  }
+
   console.log("Seeding database...");
   const client = new Client({
     connectionString: `postgresql://${process.env.DB_USER}:${process.env.DB_PASSWORD}@${process.env.DB_HOST}:${process.env.DB_PORT}/${process.env.DB_DATABASE}`,
   });
   await client.connect();
 
-  // 1. Resolve tenant from .env or default to localhost
-  const tenant = process.env.DEFAULT_TENANT || 'localhost';
   console.log(`Setting up schema for tenant: "${tenant}"`);
 
   // 2. Create schema and set search path
