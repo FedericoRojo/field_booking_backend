@@ -45,27 +45,6 @@ function parseHostTenantMap(input: string | undefined): Map<string, string> {
   return map;
 }
 
-function isLocalOrIpHost(host: string): boolean {
-  return host === 'localhost' || host === '::1' || IPV4_REGEX.test(host);
-}
-
-function extractTenantFromHost(host: string): string | null {
-  const defaultTenant = process.env.DEFAULT_TENANT
-    ? normalizeTenant(process.env.DEFAULT_TENANT)
-    : '';
-
-  if (isLocalOrIpHost(host)) {
-    return defaultTenant || null;
-  }
-
-  const [subdomain] = host.split('.');
-  if (!subdomain) {
-    return defaultTenant || null;
-  }
-
-  return normalizeTenant(subdomain);
-}
-
 const allowedHosts = parseCsvSet(process.env.TENANT_ALLOWED_HOSTS);
 const hostTenantMap = parseHostTenantMap(process.env.TENANT_HOST_MAP);
 const allowedTenants = parseCsvSet(process.env.TENANT_ALLOWLIST).size
@@ -97,15 +76,11 @@ export const resolveTenant: RequestHandler = (req, res, next) => {
     return;
   }
 
-  const mappedTenant = hostTenantMap.get(host);
-  const tenant = hostTenantMap.size > 0
-    ? mappedTenant || null
-    : extractTenantFromHost(host);
-
+  const tenant = hostTenantMap.get(host);
 
   if (!tenant) {
     res.status(400).json({
-      message: 'Tenant resolution failed. Configure TENANT_HOST_MAP or DEFAULT_TENANT.',
+      message: 'Tenant resolution failed. Configure TENANT_HOST_MAP',
     });
     return;
   }
