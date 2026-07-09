@@ -2,10 +2,11 @@ import { TenantBusinessConfig } from '../../domain/models/models';
 import { ITenantBusinessConfigRepository } from '../../domain/tenantBusinessConfig/ITenantBusinessConfigRepository';
 
 export class TenantBusinessConfigRepositorySQL implements ITenantBusinessConfigRepository {
-  constructor(private db: any) {}
+  constructor(private db: any) { }
 
   async getConfig(): Promise<TenantBusinessConfig | null> {
     const result = await this.db.query('SELECT * FROM "TenantBusinessConfig" LIMIT 1');
+
     if (result.rows.length === 0) return null;
     return result.rows[0] as TenantBusinessConfig;
   }

@@ -91,6 +91,7 @@ export const resolveTenant: RequestHandler = (req, res, next) => {
     return;
   }
 
+
   if (allowedHosts.size > 0 && !allowedHosts.has(host)) {
     res.status(403).json({ message: 'Host is not allowed.' });
     return;
@@ -100,6 +101,7 @@ export const resolveTenant: RequestHandler = (req, res, next) => {
   const tenant = hostTenantMap.size > 0
     ? mappedTenant || null
     : extractTenantFromHost(host);
+
 
   if (!tenant) {
     res.status(400).json({

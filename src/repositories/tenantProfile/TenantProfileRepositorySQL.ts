@@ -2,10 +2,11 @@ import { TenantProfile } from '../../domain/models/models';
 import { ITenantProfileRepository } from '../../domain/tenantProfile/ITenantProfileRepository';
 
 export class TenantProfileRepositorySQL implements ITenantProfileRepository {
-  constructor(private db: any) {}
+  constructor(private db: any) { }
 
   async getProfile(): Promise<TenantProfile | null> {
     const result = await this.db.query('SELECT * FROM "TenantProfile" LIMIT 1');
+
     if (result.rows.length === 0) return null;
     return result.rows[0] as TenantProfile;
   }
