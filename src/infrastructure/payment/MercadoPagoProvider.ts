@@ -43,14 +43,10 @@ export class MercadoPagoProvider implements IPaymentProvider {
         external_reference: tenantExternalReference,
         payer: data.payer_email ? { email: data.payer_email } : undefined,
         back_urls: {
-          /*success: `${this.frontendUrl}/booking-success`,
+          success: `${this.frontendUrl}/booking-success`,
           pending: `${this.frontendUrl}/booking-pending`,
-          failure: `${this.frontendUrl}/booking-failure`,*/
-          success: `https://dashboard.ngrok.com/early-access/booking-success`,
-          pending: `https://dashboard.ngrok.com/early-access/booking-pending`,
-          failure: `https://dashboard.ngrok.com/early-access/booking-failure`,
+          failure: `${this.frontendUrl}/booking-failure`
         },
-        //auto_return: this.frontendUrl.includes('localhost') || this.frontendUrl.includes('127.0.0.1') ? undefined : 'approved',
         auto_return: 'approved',
         notification_url: `${this.backendUrl}/payment/webhook/${this.tenant}`,
       };

@@ -129,10 +129,10 @@ export async function handlePaymentStatusChange(
  */
 export const handleMercadoPagoWebhook = async (req: Request, res: Response, next: NextFunction) => {
   let client: any = null;
-  console.log('aca');
   try {
     // 1. Extract and validate tenant from URL
     const tenant = String(req.params.tenant || '').trim().toLowerCase();
+    console.log(tenant);
     if (!tenant || !TENANT_NAME_REGEX.test(tenant)) {
       return res.status(400).send('Invalid tenant');
     }
