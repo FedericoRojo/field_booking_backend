@@ -122,6 +122,46 @@ describe('reconcileIfExpired', () => {
     expect(mockPaymentService.paymentRepo.updatePaymentStatus).not.toHaveBeenCalled();
   });
 
+  it('should call MP and mark CANCELLED if TTL expired and MP says cancelled', async () => {
+    const payment = {
+      id: 1,
+      reservation_id: 10,
+      status: PaymentStatusEnum.PROCESSING,
+      processing_started_at: '2025-01-01T11:30:00Z'
+    };
+    const reservation = { id: 10, status: ReservationStatusEnum.PENDING };
+
+    mockPaymentService.paymentProvider.findPaymentByExternalReference.mockResolvedValue({ status: 'cancelled' });
+    mockReservationService.getById.mockResolvedValue(reservation);
+
+    await reconcileIfExpired(payment as any, mockPaymentService, mockReservationService);
+
+    expect(mockPaymentService.paymentRepo.updatePaymentStatus).toHaveBeenCalledWith(1, PaymentStatusEnum.CANCELLED);
+    expect(mockReservationService.update).toHaveBeenCalledWith(10, expect.objectContaining({
+      status: ReservationStatusEnum.CANCELLED,
+      cancellation_reason: 'MP_CANCELLED'
+    }));
+  });
+
+  it('should leave the payment unchanged (still PROCESSING) if the MP query itself throws', async () => {
+    // A transient MP/network failure must NOT be treated as "payment doesn't exist" —
+    // that would wrongly cancel a reservation whose payment may still succeed.
+    const payment = {
+      id: 1,
+      reservation_id: 10,
+      status: PaymentStatusEnum.PROCESSING,
+      processing_started_at: '2025-01-01T11:30:00Z'
+    };
+
+    mockPaymentService.paymentProvider.findPaymentByExternalReference.mockRejectedValue(new Error('MP unreachable'));
+
+    const result = await reconcileIfExpired(payment as any, mockPaymentService, mockReservationService);
+
+    expect(result).toBe(payment);
+    expect(mockPaymentService.paymentRepo.updatePaymentStatus).not.toHaveBeenCalled();
+    expect(mockReservationService.update).not.toHaveBeenCalled();
+  });
+
   it('should cancel payment and reservation if TTL expired and MP returns 404 (null)', async () => {
     const payment = { 
       id: 1, 

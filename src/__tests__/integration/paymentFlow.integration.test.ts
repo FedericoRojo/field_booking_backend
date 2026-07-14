@@ -98,8 +98,52 @@ describe('Payment Flow Integration Tests', () => {
       }
     });
 
-    // 1.b con fallo se mockearía MSW para q el POST de preferences de error, 
-    // pero para no ensuciar mucho MSW, asumimos que si MP falla, el status de payment queda en PENDING.
+    it('1.b should keep reservation and payment PENDING if MP preference creation fails', async () => {
+      nock('https://api.mercadopago.com')
+        .post(uri => uri.includes('/checkout/preferences'))
+        .reply(500, { message: 'MP internal error' });
+
+      const tomorrow = new Date();
+      tomorrow.setDate(tomorrow.getDate() + 2);
+      tomorrow.setHours(20, 0, 0, 0);
+      const end = new Date(tomorrow);
+      end.setHours(21, 0, 0, 0);
+
+      const response = await request(app)
+        .post('/reservation')
+        .set('Cookie', [authToken])
+        .set('Origin', `http://${TENANT}.localhost`)
+        .send({
+          field_id: seedData.fieldId,
+          availability_id: seedData.availabilityId,
+          start_datetime: tomorrow.toISOString(),
+          end_datetime: end.toISOString()
+        });
+
+      // createDepositPayment re-throws when MP fails; there's no domain-error mapping
+      // for it in createReservation's catch block, so it falls through to next(err) → 500.
+      // The reservation + PENDING payment rows, however, were already committed before
+      // the MP call — so the client sees a hard failure even though the booking exists.
+      expect(response.status).toBe(500);
+
+      const client = await pool.connect();
+      try {
+        await client.query(`SET search_path TO "${TENANT}", public`);
+        const resDb = await client.query(
+          'SELECT * FROM "Reservation" WHERE field_id = $1 AND start_datetime = $2',
+          [seedData.fieldId, tomorrow.toISOString()]
+        );
+        expect(resDb.rows.length).toBe(1);
+        expect(resDb.rows[0].status).toBe(ReservationStatusEnum.PENDING);
+
+        const payDb = await client.query('SELECT * FROM "Payment" WHERE reservation_id = $1', [resDb.rows[0].id]);
+        expect(payDb.rows.length).toBe(1);
+        expect(payDb.rows[0].status).toBe(PaymentStatusEnum.PENDING);
+        expect(payDb.rows[0].mp_preference_id).toBeNull();
+      } finally {
+        client.release();
+      }
+    });
   });
 
   describe('2. retryPayment', () => {
@@ -172,6 +216,53 @@ describe('Payment Flow Integration Tests', () => {
 
       expect(response.status).toBe(200);
       expect(response.body.preferenceUrl).toBe('https://sandbox.mercadopago.com.ar/checkout/v1/redirect?pref_id=mock_preference_id_123');
+    });
+
+    it('2.b.2.1 Si payment.status == PROCESSING y NO expiro => devuelve el mismo init_point SIN llamar a MP', async () => {
+      // Interceptors are set up but must NOT be consumed — TTL is still active,
+      // so retryPayment should short-circuit and never contact MercadoPago.
+      const searchScope = nock('https://api.mercadopago.com')
+        .get(uri => uri.includes('/v1/payments/search'))
+        .reply(200, { results: [] });
+      const prefScope = nock('https://api.mercadopago.com')
+        .post(uri => uri.includes('/checkout/preferences'))
+        .reply(200, { id: 'unexpected_pref', init_point: 'unexpected_url' });
+
+      const client = await pool.connect();
+      try {
+        await client.query(`SET search_path TO "${TENANT}", public`);
+        await client.query(
+          `INSERT INTO "Payment" (reservation_id, amount, method_id, status, type, processing_started_at, mp_preference_id, mp_init_point)
+           VALUES ($1, 1500, 2, 'PROCESSING', 'deposit', now(), 'existing_pref', 'existing_url')`, [resId]
+        );
+      } finally {
+        client.release();
+      }
+
+      const response = await request(app)
+        .post(`/reservation/${resId}/retry-payment`)
+        .set('Cookie', [authToken])
+        .set('Origin', `http://${TENANT}.localhost`);
+
+      expect(response.status).toBe(200);
+      expect(response.body.preferenceUrl).toBe('existing_url');
+
+      // MP must NOT have been contacted while the TTL is still active
+      expect(searchScope.isDone()).toBe(false);
+      expect(prefScope.isDone()).toBe(false);
+
+      // DB state is untouched
+      const verifyClient = await pool.connect();
+      try {
+        await verifyClient.query(`SET search_path TO "${TENANT}", public`);
+        const payCheck = await verifyClient.query(
+          `SELECT * FROM "Payment" WHERE reservation_id = $1 AND type = 'deposit'`, [resId]
+        );
+        expect(payCheck.rows[0].status).toBe('PROCESSING');
+        expect(payCheck.rows[0].mp_preference_id).toBe('existing_pref');
+      } finally {
+        verifyClient.release();
+      }
     });
 
     it('2.b.2.2 Si payment.status == PROCESSING Y EXPIRO => Reconcilia (approved => PAID)', async () => {
