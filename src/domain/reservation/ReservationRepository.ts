@@ -74,6 +74,7 @@ export interface IReservationRepository {
     getAllByUserPaginated: (userId: number, page: number, limit: number, status?: string) => Promise<PaginatedResult<Reservation>>;
     getAdminSchedule: (startUtc: string, endUtc: string) => Promise<AdminScheduleRow[]>;
     update: (id: number, updates: Partial<Reservation>) => Promise<Reservation | null>;
+    confirmIfPending: (id: number) => Promise<Reservation | null>;
     delete: (id: number) => Promise<boolean>;
     cancelStalePendingReservations: (timeoutMinutes: number) => Promise<number[]>;
 }

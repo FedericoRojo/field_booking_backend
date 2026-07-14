@@ -1,6 +1,6 @@
 import { MercadoPagoConfig, Preference, Payment } from 'mercadopago';
 import crypto from 'crypto';
-import { IPaymentProvider, PaymentPreferenceData, PaymentStatus } from '../../domain/payment/IPaymentProvider';
+import { IPaymentProvider, PaymentPreferenceData, PaymentPreferenceResult, PaymentStatus } from '../../domain/payment/IPaymentProvider';
 
 export interface MercadoPagoProviderConfig {
   accessToken: string;
@@ -25,7 +25,7 @@ export class MercadoPagoProvider implements IPaymentProvider {
     this.tenant = config.tenant;
   }
 
-  async createPaymentPreference(data: PaymentPreferenceData): Promise<string> {
+  async createPaymentPreference(data: PaymentPreferenceData): Promise<PaymentPreferenceResult> {
     const preference = new Preference(this.client);
 
     // Include tenant in external_reference for webhook resolution
@@ -61,7 +61,10 @@ export class MercadoPagoProvider implements IPaymentProvider {
         throw new Error('Failed to generate preference init_point');
       }
 
-      return response.init_point;
+      return {
+        init_point: response.init_point,
+        preference_id: response.id!,
+      };
     } catch (error) {
       console.error('Error creating MercadoPago preference:', error);
       throw error;
@@ -80,6 +83,42 @@ export class MercadoPagoProvider implements IPaymentProvider {
       };
     } catch (error) {
       console.error(`Error verifying MercadoPago payment ID ${paymentId}:`, error);
+      throw error;
+    }
+  }
+
+  /**
+   * Searches MercadoPago for payments associated with a given external_reference.
+   * Used by lazy reconciliation to determine if a real payment exists in MP
+   * for a PROCESSING payment whose TTL has expired.
+   * Returns the most recent payment status, or null if none found.
+   */
+  async findPaymentByExternalReference(externalReference: string): Promise<PaymentStatus | null> {
+    const payment = new Payment(this.client);
+    try {
+      const tenantExternalReference = `${this.tenant}:${externalReference}`;
+      const response = await payment.search({
+        options: {
+          criteria: 'desc',
+          sort: 'date_created',
+          external_reference: tenantExternalReference,
+        },
+      });
+
+      const results = (response as any)?.results ?? [];
+      if (results.length === 0) {
+        return null;
+      }
+
+      // Return the most recent payment
+      const latest = results[0];
+      return {
+        status: latest.status || 'unknown',
+        external_reference: latest.external_reference || '',
+        id: latest.id?.toString() || '',
+      };
+    } catch (error) {
+      console.error(`Error searching MercadoPago payments for external_reference "${externalReference}":`, error);
       throw error;
     }
   }
@@ -138,3 +177,4 @@ export class MercadoPagoProvider implements IPaymentProvider {
     return match;
   }
 }
+

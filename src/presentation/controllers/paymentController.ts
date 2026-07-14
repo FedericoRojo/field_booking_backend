@@ -54,11 +54,10 @@ async function fetchMpPaymentStatus(
   }
 }
 
-async function resolveInternalPaymentRecord(
-  paymentStatus: { external_reference: string },
+export async function resolveInternalPaymentRecord(
+  paymentStatus: { external_reference: string; status?: string },
   paymentRepo: any,
 ): Promise<any | null | false> {
-  // Parse tenant-prefixed external_reference
   const parsed = parseTenantExternalReference(paymentStatus.external_reference);
   const internalPaymentId = parsed?.paymentId ?? Number(paymentStatus.external_reference);
 
@@ -71,10 +70,25 @@ async function resolveInternalPaymentRecord(
     console.warn(`[Webhook] No DB record found for internal payment ID: ${internalPaymentId}`);
     return null;
   }
+
   if (paymentRecord.status === PaymentStatusEnum.PAID) {
     console.log(`[Webhook] Payment ${internalPaymentId} already PAID — ignoring duplicate.`);
     return false;
   }
+
+  // Terminal states (FAILED, CANCELLED, REFUNDED): ignore unless webhook says 'approved'
+  // (race condition: webhook approved arrives after lazy reconciliation cancelled the payment)
+  const terminalStates = [PaymentStatusEnum.FAILED, PaymentStatusEnum.CANCELLED, PaymentStatusEnum.REFUNDED];
+  if (terminalStates.includes(paymentRecord.status)) {
+    if (paymentStatus.status === 'approved') {
+      // Webhook has priority — allow processing to re-open or handle the late approval
+      console.warn(`[Webhook] Payment ${internalPaymentId} is ${paymentRecord.status} but MP says approved — processing late approval.`);
+      return paymentRecord;
+    }
+    console.log(`[Webhook] Payment ${internalPaymentId} already in terminal state ${paymentRecord.status} — ignoring.`);
+    return false;
+  }
+
   return paymentRecord;
 }
 
@@ -82,25 +96,35 @@ async function resolveInternalPaymentRecord(
 
 /**
  * Applies the appropriate domain state changes based on the MercadoPago
- * payment status (`approved`, `rejected`, `cancelled`).
+ * payment status (`approved`, `rejected`, `cancelled`, `pending`, `in_process`).
+ *
+ * Key behaviors:
+ * - `approved`: marks payment PAID, confirms reservation. Handles race condition
+ *   where lazy reconciliation already cancelled the reservation.
+ * - `rejected`/`cancelled`: marks payment FAILED/CANCELLED and cancels the reservation.
+ * - `pending`/`in_process`: maintains/moves payment to PROCESSING.
+ * - Unknown statuses: logged explicitly instead of silently ignored.
  */
-export async function handlePaymentStatusChange(
+async function handleApprovedPayment(
   paymentStatus: any,
   paymentRecord: any,
   paymentService: any,
   reservationService: any,
 ): Promise<void> {
-  if (paymentStatus.status === 'approved') {
-    await paymentService.paymentRepo.updatePaymentStatus(
-      paymentRecord.id,
-      PaymentStatusEnum.PAID,
-      new Date().toISOString(),
-    );
+  await paymentService.paymentRepo.updatePaymentStatus(
+    paymentRecord.id,
+    PaymentStatusEnum.PAID,
+    new Date().toISOString(),
+  );
 
-    const reservation = await reservationService.getById(paymentRecord.reservation_id);
-    if (reservation && reservation.status === ReservationStatusEnum.PENDING) {
-      await reservationService.update(reservation.id, { status: ReservationStatusEnum.CONFIRMED });
+  const reservation = await reservationService.getById(paymentRecord.reservation_id);
 
+  if (reservation && reservation.status === ReservationStatusEnum.PENDING) {
+    // Atomic transition: only succeeds if the reservation is still PENDING.
+    // Prevents duplicate REMAINING payments when webhook and reconciliation race.
+    const confirmed = await reservationService.confirmIfPending(reservation.id);
+
+    if (confirmed) {
       const remainingBalance = Number(reservation.final_price) - Number(paymentRecord.amount);
       if (remainingBalance > 0) {
         await paymentService.paymentRepo.createPayment({
@@ -110,12 +134,159 @@ export async function handlePaymentStatusChange(
           method_id: PaymentMethodId.CASH,
           status: PaymentStatusEnum.PENDING,
           external_reference: '',
-          type: PaymentTypeEnum.DEPOSIT
+          type: PaymentTypeEnum.REMAINING
         });
       }
     }
-  } else if (paymentStatus.status === 'rejected' || paymentStatus.status === 'cancelled') {
-    await paymentService.paymentRepo.updatePaymentStatus(paymentRecord.id, PaymentStatusEnum.FAILED);
+  } else if (reservation && reservation.status === ReservationStatusEnum.CANCELLED) {
+    // Race condition: lazy reconciliation cancelled the reservation before
+    // the webhook arrived. Check if the slot is still free.
+    const conflicting = await reservationService.getBookedIntervalsByFieldAndRange(
+      reservation.field_id,
+      reservation.start_datetime,
+      reservation.end_datetime,
+    );
+
+    if (!conflicting || conflicting.length === 0) {
+      // Slot appears free — attempt to re-open the reservation.
+      // The DB exclusion constraint (excl_reservation_no_overlap) acts as a safety net:
+      // if a concurrent createReservation() committed between our SELECT and this UPDATE,
+      // the constraint will reject our UPDATE and we'll fall into the catch.
+      try {
+        await reservationService.update(reservation.id, {
+          status: ReservationStatusEnum.CONFIRMED,
+          cancelled_at: null,
+          cancelled_by_user_id: null,
+          cancellation_reason: null,
+        });
+
+        const remainingBalance = Number(reservation.final_price) - Number(paymentRecord.amount);
+        if (remainingBalance > 0) {
+          await paymentService.paymentRepo.createPayment({
+            reservation_id: reservation.id,
+            amount: remainingBalance,
+            paid_at: null,
+            method_id: PaymentMethodId.CASH,
+            status: PaymentStatusEnum.PENDING,
+            external_reference: '',
+            type: PaymentTypeEnum.REMAINING
+          });
+        }
+        console.log(`[Webhook] Re-opened cancelled reservation ${reservation.id} — slot was still free.`);
+      } catch (constraintErr: any) {
+        // Exclusion constraint violation — another reservation was committed concurrently
+        console.error(
+          `[Webhook] CRITICAL: Payment ${paymentRecord.id} approved but could not re-open reservation ${reservation.id} ` +
+          `— slot overlap detected (constraint violation). Manual refund required. ` +
+          `MP Payment ID: ${paymentStatus.id}. Error: ${constraintErr.message}`
+        );
+      }
+    } else {
+      // Slot was taken by another user — payment is PAID but no slot available
+      // Log as ERROR for manual admin resolution (refund needed)
+      console.error(
+        `[Webhook] CRITICAL: Payment ${paymentRecord.id} approved but reservation ${reservation.id} ` +
+        `was already cancelled and slot is taken. Manual refund required. ` +
+        `MP Payment ID: ${paymentStatus.id}`
+      );
+    }
+  }
+}
+
+async function handleRejectedPayment(
+  paymentRecord: any,
+  paymentService: any,
+  reservationService: any,
+): Promise<void> {
+  await paymentService.paymentRepo.updatePaymentStatus(paymentRecord.id, PaymentStatusEnum.FAILED);
+
+  // Cancel the associated reservation
+  const reservation = await reservationService.getById(paymentRecord.reservation_id);
+  if (reservation && reservation.status === ReservationStatusEnum.PENDING) {
+    await reservationService.update(reservation.id, {
+      status: ReservationStatusEnum.CANCELLED,
+      cancelled_at: new Date().toISOString(),
+      cancelled_by_user_id: null,
+      cancellation_reason: 'PAYMENT_REJECTED',
+    });
+    console.log(`[Webhook] Cancelled reservation ${reservation.id} — payment rejected.`);
+  }
+}
+
+async function handleCancelledPayment(
+  paymentRecord: any,
+  paymentService: any,
+  reservationService: any,
+): Promise<void> {
+  await paymentService.paymentRepo.updatePaymentStatus(paymentRecord.id, PaymentStatusEnum.CANCELLED);
+
+  // Cancel the associated reservation
+  const reservation = await reservationService.getById(paymentRecord.reservation_id);
+  if (reservation && reservation.status === ReservationStatusEnum.PENDING) {
+    await reservationService.update(reservation.id, {
+      status: ReservationStatusEnum.CANCELLED,
+      cancelled_at: new Date().toISOString(),
+      cancelled_by_user_id: null,
+      cancellation_reason: 'PAYMENT_CANCELLED',
+    });
+    console.log(`[Webhook] Cancelled reservation ${reservation.id} — payment cancelled.`);
+  }
+}
+
+async function handleProcessingPayment(
+  paymentStatus: any,
+  paymentRecord: any,
+  paymentService: any,
+): Promise<void> {
+  // Payment is still processing in MP — update processing_started_at to maintain state or extend TTL
+  await paymentService.paymentRepo.updatePaymentToProcessing(
+    paymentRecord.id,
+    new Date().toISOString(),
+    paymentRecord.mp_preference_id || '',
+    paymentRecord.mp_init_point || '',
+  );
+  console.log(`[Webhook] Payment ${paymentRecord.id} status '${paymentStatus.status}' — maintaining PROCESSING.`);
+}
+
+
+function handleUnhandledPaymentStatus(
+  paymentStatus: any,
+  paymentRecord: any,
+): void {
+  // Unknown MP status — log explicitly instead of ignoring silently
+  console.warn(
+    `[Webhook] Unhandled MercadoPago status "${paymentStatus.status}" for payment ${paymentRecord.id}. ` +
+    `MP Payment ID: ${paymentStatus.id}. No action taken.`
+  );
+}
+
+/**
+ * Applies the appropriate domain state changes based on the MercadoPago
+ * payment status (`approved`, `rejected`, `cancelled`, `pending`, `in_process`).
+ *
+ * Key behaviors:
+ * - `approved`: marks payment PAID, confirms reservation. Handles race condition
+ *   where lazy reconciliation already cancelled the reservation.
+ * - `rejected`/`cancelled`: marks payment FAILED/CANCELLED and cancels the reservation.
+ * - `pending`/`in_process`: maintains/moves payment to PROCESSING.
+ * - Unknown statuses: logged explicitly instead of silently ignored.
+ */
+export async function handlePaymentStatusChange(
+  paymentStatus: any,
+  paymentRecord: any,
+  paymentService: any,
+  reservationService: any,
+): Promise<void> {
+  if (paymentStatus.status === 'approved') {
+    await handleApprovedPayment(paymentStatus, paymentRecord, paymentService, reservationService);
+  } else if (paymentStatus.status === 'rejected') {
+    await handleRejectedPayment(paymentRecord, paymentService, reservationService);
+  } else if (paymentStatus.status === 'cancelled') {
+    await handleCancelledPayment(paymentRecord, paymentService, reservationService);
+  } else if (paymentStatus.status === 'pending' || paymentStatus.status === 'in_process') {
+    await handleProcessingPayment(paymentStatus, paymentRecord, paymentService);
+  } else {
+    handleUnhandledPaymentStatus(paymentStatus, paymentRecord);
   }
 }
 
@@ -132,7 +303,7 @@ export const handleMercadoPagoWebhook = async (req: Request, res: Response, next
   try {
     // 1. Extract and validate tenant from URL
     const tenant = String(req.params.tenant || '').trim().toLowerCase();
-    console.log(tenant);
+
     if (!tenant || !TENANT_NAME_REGEX.test(tenant)) {
       return res.status(400).send('Invalid tenant');
     }
@@ -236,10 +407,17 @@ export const getPaymentsByReservation = async (req: Request, res: Response, next
       return res.status(400).json({ message: 'Invalid reservation ID' });
     }
 
-    const { paymentService } = res.locals.services as ServiceLocator;
-    const payments = await paymentService.paymentRepo.getPaymentsByReservationId(reservationId);
+    const { paymentService, reservationService } = res.locals.services as ServiceLocator;
+    const payments = await (paymentService as any).paymentRepo.getPaymentsByReservationId(reservationId);
 
-    return res.json(payments);
+    // Lazy reconciliation: reconcile any PROCESSING payments with expired TTL
+    const reconciledPayments: any[] = [];
+    for (const p of payments as any[]) {
+      const { reconcileIfExpired: reconcile } = await import('../../utils/reconciliation');
+      reconciledPayments.push(await reconcile(p, paymentService, reservationService));
+    }
+
+    return res.json(reconciledPayments);
   } catch (err) {
     next(err);
   }

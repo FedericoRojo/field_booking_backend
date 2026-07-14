@@ -4,7 +4,7 @@ require("dotenv").config();
 const SQL = `
 CREATE TYPE role_enum AS ENUM ('BASIC', 'ADMIN');
 CREATE TYPE reservation_status_enum AS ENUM ('PENDING', 'CONFIRMED', 'CANCELLED', 'NO_SHOW', 'ATTENDED');
-CREATE TYPE payment_status AS ENUM ('PAID', 'PENDING', 'FAILED', 'REFUNDED', 'CANCELLED');
+CREATE TYPE payment_status AS ENUM ('PENDING', 'PROCESSING', 'PAID', 'FAILED', 'REFUNDED', 'CANCELLED');
 CREATE TYPE payment_type_enum AS ENUM ('deposit', 'remaining');
 
 CREATE TABLE "User" (
@@ -97,16 +97,29 @@ CREATE TABLE "Reservation" (
   -- Cancellation info
   cancelled_by_user_id      INTEGER REFERENCES "User"(id) ON DELETE SET NULL,
   cancelled_at              TIMESTAMPTZ,
+  cancellation_reason       TEXT,
 
   -- Attendance info
   attended BOOLEAN,
   CHECK (end_datetime > start_datetime)
 );
 
+-- Exclusion constraint: prevents overlapping active (non-CANCELLED) reservations on the same field.
+-- This is the DB-level guard against race conditions where a webhook re-opens a cancelled
+-- reservation while a new reservation is being created for the same slot.
+CREATE EXTENSION IF NOT EXISTS btree_gist;
+
+ALTER TABLE "Reservation"
+  ADD CONSTRAINT excl_reservation_no_overlap
+  EXCLUDE USING gist (
+    field_id WITH =,
+    tstzrange(start_datetime, end_datetime) WITH &&
+  ) WHERE (status <> 'CANCELLED');
+
 ALTER TABLE "Reservation"
   ADD CONSTRAINT chk_cancel_fields
-  CHECK ((status = 'CANCELLED' AND cancelled_by_user_id IS NOT NULL AND cancelled_at IS NOT NULL)
-     OR (status != 'CANCELLED' AND cancelled_by_user_id IS NULL AND cancelled_at IS NULL));
+  CHECK ((status = 'CANCELLED' AND cancelled_at IS NOT NULL)
+     OR (status != 'CANCELLED' AND cancelled_by_user_id IS NULL AND cancelled_at IS NULL AND cancellation_reason IS NULL));
 
 CREATE TABLE "GuestData" (
   id               SERIAL PRIMARY KEY,
@@ -156,14 +169,17 @@ CREATE TABLE "PaymentMethod" (
 );
 
 CREATE TABLE "Payment" (
-   id              SERIAL PRIMARY KEY,
-   reservation_id  INTEGER NOT NULL REFERENCES "Reservation"(id),
-   amount          NUMERIC(8,2) NOT NULL,
-   paid_at         TIMESTAMPTZ,
-   method_id       INTEGER NOT NULL REFERENCES "PaymentMethod"(id),
-   status payment_status NOT NULL DEFAULT 'PENDING',  
-   external_reference TEXT,
-   type payment_type_enum NOT NULL
+   id                  SERIAL PRIMARY KEY,
+   reservation_id      INTEGER NOT NULL REFERENCES "Reservation"(id),
+   amount              NUMERIC(8,2) NOT NULL,
+   paid_at             TIMESTAMPTZ,
+   method_id           INTEGER NOT NULL REFERENCES "PaymentMethod"(id),
+   status              payment_status NOT NULL DEFAULT 'PENDING',  
+   external_reference  TEXT,
+   type                payment_type_enum NOT NULL,
+   processing_started_at TIMESTAMPTZ,
+   mp_preference_id    TEXT,
+   mp_init_point       TEXT
 );
 
 

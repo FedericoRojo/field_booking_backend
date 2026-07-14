@@ -474,6 +474,24 @@ export class ReservationRepositorySQL implements IReservationRepository {
     return res.rowCount > 0 ? res.rows[0] : null;
   }
 
+  /**
+   * Atomically confirms a reservation only if its current status is PENDING.
+   * Returns the updated reservation if the transition succeeded, or null if
+   * the reservation was already confirmed/cancelled by another process.
+   * This prevents race conditions between the webhook and lazy reconciliation.
+   */
+  async confirmIfPending(id: number): Promise<Reservation | null> {
+    const res = await this.db.query(
+      `UPDATE "Reservation"
+       SET status = 'CONFIRMED'
+       WHERE id = $1 AND status = 'PENDING'
+       RETURNING *`,
+      [id]
+    );
+
+    return res.rowCount > 0 ? res.rows[0] : null;
+  }
+
   async delete(id: number): Promise<boolean> {
     const res = await this.db.query('DELETE FROM "Reservation" WHERE id = $1', [id]);
     return res.rowCount > 0;
@@ -484,9 +502,15 @@ export class ReservationRepositorySQL implements IReservationRepository {
       `UPDATE "Reservation"
        SET status = 'CANCELLED',
            cancelled_at = now(),
-           cancelled_by_user_id = user_id
+           cancelled_by_user_id = NULL,
+           cancellation_reason = 'STALE_TIMEOUT'
        WHERE status = 'PENDING' 
          AND created_at < NOW() - INTERVAL '1 minute' * $1
+         AND NOT EXISTS (
+           SELECT 1 FROM "Payment"
+           WHERE "Payment".reservation_id = "Reservation".id
+             AND "Payment".status = 'PROCESSING'
+         )
        RETURNING id`,
       [timeoutMinutes]
     );

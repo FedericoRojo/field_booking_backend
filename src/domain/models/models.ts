@@ -25,8 +25,9 @@ export enum ReservationSourceEnum {
 }
 
 export enum PaymentStatusEnum {
-  PAID = 'PAID',
   PENDING = 'PENDING',
+  PROCESSING = 'PROCESSING',
+  PAID = 'PAID',
   FAILED = 'FAILED',
   REFUNDED = 'REFUNDED',
   CANCELLED = 'CANCELLED',
@@ -131,8 +132,9 @@ export interface Reservation {
   status: ReservationStatusEnum;
   source?: ReservationSourceEnum;
   created_at: string;
-  cancelled_by_user_id?: number;
-  cancelled_at?: string;
+  cancelled_by_user_id?: number | null;
+  cancelled_at?: string | null;
+  cancellation_reason?: string | null;
   attended?: boolean;
 }
 
@@ -166,6 +168,9 @@ export interface Payment {
   status: PaymentStatusEnum;
   external_reference?: string;
   type: PaymentTypeEnum;
+  processing_started_at?: string | null;
+  mp_preference_id?: string | null;
+  mp_init_point?: string | null;
 }
 
 export interface PaymentSummary {

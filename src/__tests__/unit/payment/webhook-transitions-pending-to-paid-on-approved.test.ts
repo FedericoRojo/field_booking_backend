@@ -16,6 +16,7 @@ describe('Webhook payment status transitions', () => {
     reservationServiceMock = {
       getById: jest.fn(),
       update: jest.fn(),
+      confirmIfPending: jest.fn(),
     };
   });
 
@@ -33,6 +34,11 @@ describe('Webhook payment status transitions', () => {
     };
 
     reservationServiceMock.getById.mockResolvedValue(reservation);
+    // Atomic transition succeeds — this process wins the race
+    reservationServiceMock.confirmIfPending.mockResolvedValue({
+      ...reservation,
+      status: ReservationStatusEnum.CONFIRMED,
+    });
 
     await handlePaymentStatusChange(
       { status: 'approved' },
@@ -48,10 +54,8 @@ describe('Webhook payment status transitions', () => {
       expect.any(String) // new Date().toISOString()
     );
 
-    // 2. Reservation status should be updated to CONFIRMED
-    expect(reservationServiceMock.update).toHaveBeenCalledWith(10, {
-      status: ReservationStatusEnum.CONFIRMED,
-    });
+    // 2. Reservation should be confirmed atomically via confirmIfPending
+    expect(reservationServiceMock.confirmIfPending).toHaveBeenCalledWith(10);
 
     // 3. A new payment for the remaining balance should be created
     expect(paymentServiceMock.paymentRepo.createPayment).toHaveBeenCalledWith({
@@ -61,8 +65,40 @@ describe('Webhook payment status transitions', () => {
       method_id: PaymentMethodId.CASH,
       status: PaymentStatusEnum.PENDING,
       external_reference: '',
-      type: PaymentTypeEnum.DEPOSIT // Note: the controller currently uses DEPOSIT here, which might be a bug, but we test the current behavior.
+      type: PaymentTypeEnum.REMAINING
     });
+  });
+
+  it('does NOT create REMAINING if another process already confirmed the reservation', async () => {
+    const paymentRecord = {
+      id: 1,
+      reservation_id: 10,
+      amount: 4000,
+    };
+
+    const reservation = {
+      id: 10,
+      status: ReservationStatusEnum.PENDING,
+      final_price: 10000,
+    };
+
+    reservationServiceMock.getById.mockResolvedValue(reservation);
+    // Atomic transition fails — another process already confirmed
+    reservationServiceMock.confirmIfPending.mockResolvedValue(null);
+
+    await handlePaymentStatusChange(
+      { status: 'approved' },
+      paymentRecord,
+      paymentServiceMock,
+      reservationServiceMock
+    );
+
+    // Payment is still marked PAID (idempotent)
+    expect(paymentServiceMock.paymentRepo.updatePaymentStatus).toHaveBeenCalled();
+    // confirmIfPending was attempted
+    expect(reservationServiceMock.confirmIfPending).toHaveBeenCalledWith(10);
+    // But NO remaining payment should be created
+    expect(paymentServiceMock.paymentRepo.createPayment).not.toHaveBeenCalled();
   });
 
   it('only updates payment status if reservation is already CONFIRMED', async () => {
@@ -88,7 +124,7 @@ describe('Webhook payment status transitions', () => {
     );
 
     expect(paymentServiceMock.paymentRepo.updatePaymentStatus).toHaveBeenCalled();
-    expect(reservationServiceMock.update).not.toHaveBeenCalled();
+    expect(reservationServiceMock.confirmIfPending).not.toHaveBeenCalled();
     expect(paymentServiceMock.paymentRepo.createPayment).not.toHaveBeenCalled();
   });
 

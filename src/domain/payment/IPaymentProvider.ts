@@ -8,6 +8,11 @@ export interface PaymentPreferenceData {
   payer_email?: string;
 }
 
+export interface PaymentPreferenceResult {
+  init_point: string;
+  preference_id: string;
+}
+
 export interface PaymentWebhookData {
   id: string;
   type: string;
@@ -23,7 +28,8 @@ export interface PaymentStatus {
 }
 
 export interface IPaymentProvider {
-  createPaymentPreference(data: PaymentPreferenceData): Promise<string>;
+  createPaymentPreference(data: PaymentPreferenceData): Promise<PaymentPreferenceResult>;
   verifyPayment(paymentId: string): Promise<PaymentStatus>;
   verifyWebhookSignature(req: unknown, secret: string): boolean;
+  findPaymentByExternalReference(externalReference: string): Promise<PaymentStatus | null>;
 }

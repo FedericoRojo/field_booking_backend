@@ -24,6 +24,15 @@ export function calculateRemainingBalance(finalPrice: number, depositAmount: num
 /**
  * Creates a deposit payment record and returns the MercadoPago preference URL.
  * Returns `undefined` when the reservation is free (finalPrice === 0).
+ *
+ * Flow:
+ * 1. Creates a Payment record in PENDING status.
+ * 2. Calls MercadoPago to create a preference → gets { init_point, preference_id }.
+ * 3. Transitions the payment to PROCESSING with MP tracking fields.
+ * 4. Returns the init_point URL for the frontend redirect.
+ *
+ * If step 2 fails (MP API error), the payment stays in PENDING — the user can
+ * retry later via the "Completar Pago" button in the dashboard, which calls retryPayment.
  */
 export async function createDepositPayment(
   reservationId: number,
@@ -55,7 +64,8 @@ export async function createDepositPayment(
     type: PaymentTypeEnum.DEPOSIT,
   });
 
-  return paymentService.paymentProvider.createPaymentPreference({
+  // Create preference in MercadoPago
+  const preferenceResult = await paymentService.paymentProvider.createPaymentPreference({
     items: [{
       title: `Deposit for reservation #${reservationId}`,
       unit_price: depositAmount,
@@ -64,4 +74,15 @@ export async function createDepositPayment(
     external_reference: paymentRecord.id.toString(),
     payer_email: payerEmail,
   });
+
+  // Transition to PROCESSING — preference was created successfully
+  await paymentService.paymentRepo.updatePaymentToProcessing(
+    paymentRecord.id,
+    new Date().toISOString(),
+    preferenceResult.preference_id,
+    preferenceResult.init_point,
+  );
+
+  return preferenceResult.init_point;
 }
+

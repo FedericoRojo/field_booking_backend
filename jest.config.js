@@ -4,4 +4,7 @@ module.exports = {
   testMatch: ['**/__tests__/**/*.test.ts'],
   moduleFileExtensions: ['ts', 'js', 'json', 'node'],
   testPathIgnorePatterns: ['/node_modules/', '/__tests__/helpers/'],
+  transformIgnorePatterns: [
+    '/node_modules/(?!(msw|@mswjs|rettime|strict-event-emitter)/)'
+  ],
 };

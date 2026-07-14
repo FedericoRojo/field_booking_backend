@@ -4,6 +4,7 @@ import { PaymentMethodId, ReservationStatusEnum, PaymentStatusEnum, ReservationS
 import { computePaymentSummary } from '../../utils/paymentSummaryUtils';
 import { computeFinalPriceFromBase, PricingRuleLike } from '../../utils/pricingUtils';
 import { createDepositPayment, calculateDepositAmount, calculateRemainingBalance } from '../../utils/depositUtils';
+import { reconcileIfExpired } from '../../utils/reconciliation';
 
 /** Domain errors thrown by the service layer that map to HTTP 400. */
 const RESERVATION_DOMAIN_ERRORS = new Set([
@@ -94,25 +95,34 @@ export const listReservations = async (req: Request, res: Response, next: NextFu
     const result = await reservationService.getAllByUserPaginated(user.id, page, limit, status);
 
     // Fetch all payments for the current page in a single query (avoid N+1).
-    const { paymentService } = (res.locals.services as ServiceLocator) as any;
+    const { paymentService, reservationService: resService } = (res.locals.services as ServiceLocator) as any;
     const reservationIds = (result.data as any[]).map((r: any) => r.id);
     const allPayments = await paymentService.paymentRepo.getPaymentsByReservationIds(reservationIds);
 
-    const paymentsByReservation = new Map<number, any[]>();
+    // Lazy reconciliation: reconcile any PROCESSING payments with expired TTL
+    const reconciledPayments: any[] = [];
     for (const p of allPayments as any[]) {
+      reconciledPayments.push(await reconcileIfExpired(p, paymentService, resService));
+    }
+
+    const paymentsByReservation = new Map<number, any[]>();
+    for (const p of reconciledPayments) {
       const bucket = paymentsByReservation.get(p.reservation_id) || [];
       bucket.push(p);
       paymentsByReservation.set(p.reservation_id, bucket);
     }
 
-    const dataWithSummary = (result.data as any[]).map((r: any) => ({
+    // Re-fetch reservations that may have been updated by reconciliation
+    const updatedResult = await reservationService.getAllByUserPaginated(user.id, page, limit, status);
+
+    const dataWithSummary = (updatedResult.data as any[]).map((r: any) => ({
       ...r,
       payment_summary: computePaymentSummary(
         paymentsByReservation.get(r.id) || [],
         r.final_price,
       ),
     }));
-    return res.json({ ...result, data: dataWithSummary });
+    return res.json({ ...updatedResult, data: dataWithSummary });
   } catch (err) {
     next(err);
   }
@@ -562,7 +572,7 @@ export const getBookedIntervalsByFieldAndRange = async (req: Request, res: Respo
     const cancelledIds = await reservationService.cancelStalePendingReservations(timeoutMinutes);
     if (cancelledIds && cancelledIds.length > 0) {
       console.log(`Cleaned up stale PENDING reservations: ${cancelledIds.join(', ')}`);
-      await paymentService.paymentRepo.failPendingPaymentsForReservations(cancelledIds);
+      await paymentService.paymentRepo.cancelPendingAndProcessingPaymentsForReservations(cancelledIds);
     }
 
     const items = await reservationService.getBookedIntervalsByFieldAndRange(
@@ -618,7 +628,7 @@ export const updateReservation = async (req: Request, res: Response, next: NextF
       const payments = await paymentService.paymentRepo.getPaymentsByReservationId(id);
 
       for (const payment of payments) {
-        if (payment.status === PaymentStatusEnum.PENDING) {
+        if (payment.status === PaymentStatusEnum.PENDING || payment.status === PaymentStatusEnum.PROCESSING) {
           await paymentService.paymentRepo.updatePaymentStatus(
             payment.id,
             PaymentStatusEnum.CANCELLED,
@@ -666,28 +676,122 @@ export const retryPayment = async (req: Request, res: Response, next: NextFuncti
     }
 
     if (reservation.status !== ReservationStatusEnum.PENDING) {
-      return res.status(400).json({ message: 'Only PENDING reservations can have payments retried' });
+      return res.status(410).json({ message: 'Esta reserva ya no está disponible. Creá una nueva reserva.' });
     }
 
     const payments = await paymentService.paymentRepo.getPaymentsByReservationId(id);
-    const pendingPayment = payments.find((p: any) => p.status === PaymentStatusEnum.PENDING);
+    const depositPayment = payments.find(
+      (p: any) => p.status === PaymentStatusEnum.PENDING || p.status === PaymentStatusEnum.PROCESSING,
+    );
 
-    if (!pendingPayment) {
-      return res.status(404).json({ message: 'No pending payment record found for this reservation' });
+    if (!depositPayment) {
+      return res.status(404).json({ message: 'No hay un pago pendiente para esta reserva.' });
     }
 
-    const preferenceUrl = await paymentService.paymentProvider.createPaymentPreference({
-      items: [{
-        title: `Deposit for reservation #${reservation.id}`,
-        unit_price: Number(pendingPayment.amount),
-        quantity: 1,
-      }],
-      external_reference: pendingPayment.id.toString(),
-      payer_email: user.email,
-    });
 
-    return res.json({ preferenceUrl });
+    if (depositPayment.status === PaymentStatusEnum.PROCESSING) {
+      const responseSent = await handleProcessingPaymentRetry(
+        depositPayment,
+        paymentService,
+        reservationService,
+        res,
+      );
+      if (responseSent) return;
+    } else if (depositPayment.status === PaymentStatusEnum.PENDING) {
+      // Payment is in PENDING (or was not handled by processing flow) — generate a new preference and transition to PROCESSING
+      await handlePendingPaymentRetry(
+        reservation,
+        depositPayment,
+        user,
+        paymentService,
+        res,
+      );
+    }
   } catch (err) {
     next(err);
   }
 };
+
+/**
+ * Helper function to handle payment retry when the payment is in PROCESSING status.
+ * If the TTL is still active, returns the existing preference.
+ * If the TTL has expired, reconciles with MercadoPago and returns whether a response was sent.
+ */
+async function handleProcessingPaymentRetry(
+  depositPayment: any,
+  paymentService: any,
+  reservationService: any,
+  res: Response,
+): Promise<boolean> {
+  const PROCESSING_TTL_MS = 20 * 60 * 1000;
+  const processingAge = Date.now() - new Date(depositPayment.processing_started_at).getTime();
+
+  if (processingAge < PROCESSING_TTL_MS) {
+    // TTL still active — return existing preference URL (idempotency)
+    res.json({ preferenceUrl: depositPayment.mp_init_point });
+    return true;
+  }
+
+  // TTL expired — reconcile with MercadoPago
+  const reconciled = await reconcileIfExpired(depositPayment, paymentService, reservationService);
+
+  if (reconciled.status === PaymentStatusEnum.PAID) {
+    res.json({ message: 'El pago ya fue completado.' });
+    return true;
+  }
+
+  if (reconciled.status === PaymentStatusEnum.CANCELLED || reconciled.status === PaymentStatusEnum.FAILED) {
+    // Reservation was cancelled during reconciliation
+    res.status(409).json({ message: 'La reserva fue cancelada por inactividad. Creá una nueva reserva.' });
+    return true;
+  }
+
+  // If reconciliation extended the TTL (MP pending/in_process), return existing URL
+  if (reconciled.status === PaymentStatusEnum.PROCESSING) {
+    res.json({ preferenceUrl: reconciled.mp_init_point });
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * Helper function to handle payment retry when the payment is in PENDING status.
+ * Generates a new MercadoPago payment preference and transitions the payment to PROCESSING.
+ */
+async function handlePendingPaymentRetry(
+  reservation: any,
+  depositPayment: any,
+  user: any,
+  paymentService: any,
+  res: Response,
+): Promise<void> {
+  const preferenceResult = await paymentService.paymentProvider.createPaymentPreference({
+    items: [{
+      title: `Deposit for reservation #${reservation.id}`,
+      unit_price: Number(depositPayment.amount),
+      quantity: 1,
+    }],
+    external_reference: depositPayment.id.toString(),
+    payer_email: user.email,
+  });
+
+  // Atomic transition: only succeeds if the payment is still PENDING.
+  // Prevents double preference creation when two retryPayment() calls race.
+  const claimed = await paymentService.paymentRepo.claimPendingPaymentForProcessing(
+    depositPayment.id,
+    new Date().toISOString(),
+    preferenceResult.preference_id,
+    preferenceResult.init_point,
+  );
+
+  if (!claimed) {
+    // Another concurrent call already claimed this payment — return the preference URL
+    // from the winner (re-read the payment to get its init_point).
+    const currentPayment = await paymentService.paymentRepo.getPaymentById(depositPayment.id);
+    res.json({ preferenceUrl: currentPayment?.mp_init_point || preferenceResult.init_point });
+    return;
+  }
+
+  res.json({ preferenceUrl: preferenceResult.init_point });
+}
