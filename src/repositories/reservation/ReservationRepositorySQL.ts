@@ -450,11 +450,10 @@ export class ReservationRepositorySQL implements IReservationRepository {
   }
 
   async update(id: number, updates: Partial<Reservation>): Promise<Reservation | null> {
-    const nextStatus = updates.status;
-    if (nextStatus === 'CANCELLED' && !updates.cancelled_by_user_id) {
-      throw new Error('cancelled_by_user_id is required when status is CANCELLED');
-    }
-
+    // cancelled_by_user_id is intentionally nullable here: user-initiated cancellations
+    // set it to the acting user's id (see reservationController.updateReservation), while
+    // system-initiated cancellations (webhook, lazy reconciliation) pass null since there's
+    // no acting user. The DB's chk_cancel_fields constraint only requires cancelled_at.
     const res = await this.db.query(
       `UPDATE "Reservation"
        SET status = COALESCE($1, status),
@@ -465,10 +464,14 @@ export class ReservationRepositorySQL implements IReservationRepository {
            cancelled_at = CASE
              WHEN COALESCE($1, status) = 'CANCELLED' THEN COALESCE($3, cancelled_at, now())
              ELSE NULL
+           END,
+           cancellation_reason = CASE
+             WHEN COALESCE($1, status) = 'CANCELLED' THEN COALESCE($5, cancellation_reason)
+             ELSE NULL
            END
        WHERE id = $4
        RETURNING *`,
-      [updates.status ?? null, updates.cancelled_by_user_id ?? null, updates.cancelled_at ?? null, id]
+      [updates.status ?? null, updates.cancelled_by_user_id ?? null, updates.cancelled_at ?? null, id, updates.cancellation_reason ?? null]
     );
 
     return res.rowCount > 0 ? res.rows[0] : null;

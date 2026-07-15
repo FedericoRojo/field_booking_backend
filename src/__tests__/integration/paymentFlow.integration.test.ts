@@ -406,5 +406,41 @@ describe('Payment Flow Integration Tests', () => {
         client.release();
       }
     });
+
+    it('Webhook llega con status cancelled -> Payment pasa a CANCELLED y Reservation se cancela', async () => {
+      nock('https://api.mercadopago.com')
+        .get('/v1/payments/777')
+        .reply(200, { id: 777, status: 'cancelled', external_reference: `${TENANT}:${paymentId}` });
+
+      const ts = '12345';
+      const manifest = `id:777;ts:${ts};`;
+      const v1 = crypto.createHmac('sha256', 'test_secret').update(manifest).digest('hex');
+
+      const response = await request(app)
+        .post(`/payment/webhook/${TENANT}?data.id=777`)
+        .set('x-signature', `ts=${ts},v1=${v1}`)
+        .send({ type: 'payment', data: { id: 777 } });
+
+      expect(response.status).toBe(200);
+
+      const client = await pool.connect();
+      try {
+        await client.query(`SET search_path TO "${TENANT}", public`);
+
+        const pCheck = await client.query(`SELECT status FROM "Payment" WHERE id = $1`, [paymentId]);
+        expect(pCheck.rows[0].status).toBe('CANCELLED');
+
+        const rCheck = await client.query(
+          `SELECT status, cancellation_reason, cancelled_by_user_id, cancelled_at FROM "Reservation" WHERE id = $1`,
+          [resId],
+        );
+        expect(rCheck.rows[0].status).toBe('CANCELLED');
+        expect(rCheck.rows[0].cancellation_reason).toBe('PAYMENT_CANCELLED');
+        expect(rCheck.rows[0].cancelled_by_user_id).toBeNull();
+        expect(rCheck.rows[0].cancelled_at).not.toBeNull();
+      } finally {
+        client.release();
+      }
+    });
   });
 });

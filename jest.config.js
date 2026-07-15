@@ -7,4 +7,9 @@ module.exports = {
   transformIgnorePatterns: [
     '/node_modules/(?!(msw|@mswjs|rettime|strict-event-emitter)/)'
   ],
+  globals: {
+    'ts-jest': {
+      tsconfig: './tsconfig.test.json',
+    },
+  },
 };
