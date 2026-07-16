@@ -60,6 +60,11 @@ app.post('/payment/webhook/:tenant', handleMercadoPagoWebhook);
 import { handleGoogleCallback } from './presentation/controllers/authController';
 app.get('/auth/google/callback', handleGoogleCallback);
 
+// MercadoPago OAuth callback: same reasoning — MP redirects to a fixed URL,
+// the tenant travels in a signed `state` param.
+import { handleMercadoPagoOAuthCallback } from './presentation/controllers/mercadoPagoOAuthController';
+app.get('/payment/mp/oauth/callback', handleMercadoPagoOAuthCallback);
+
 app.use(resolveTenant);
 app.use(openDbConnection);
 

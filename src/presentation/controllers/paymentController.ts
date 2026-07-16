@@ -3,15 +3,13 @@ import { ServiceLocator } from '../../infrastructure/serviceLocator';
 import { PaymentMethodId, PaymentStatusEnum, ReservationStatusEnum, PaymentTypeEnum } from '../../domain/models/models';
 import { pool } from '../../infrastructure/db';
 import { MercadoPagoProvider } from '../../infrastructure/payment/MercadoPagoProvider';
-import { decrypt } from '../../utils/crypto';
+import { decryptPaymentConfigRow } from '../../repositories/tenantPaymentConfig/paymentConfigEncryption';
+import { ensureFreshMpAccessToken } from '../../utils/mpTokenRefresh';
 
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
 const TENANT_NAME_REGEX = /^[a-z0-9_]{1,63}$/;
-
-/** Columns in TenantPaymentConfig that are stored encrypted in the DB. */
-const ENCRYPTED_COLUMNS = ['mp_access_token', 'mp_webhook_secret'] as const;
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -326,20 +324,17 @@ export const handleMercadoPagoWebhook = async (req: Request, res: Response, next
 
     // 3. Read tenant payment config
     const configResult = await client.query('SELECT * FROM "TenantPaymentConfig" LIMIT 1');
-    const rawConfig = configResult.rows[0];
+    let rawConfig = configResult.rows[0];
 
     if (!rawConfig || !rawConfig.is_active) {
       console.warn(`[Webhook] Tenant "${tenant}" has no active payment config — ignoring.`);
       return res.status(200).send('OK');
     }
 
-    // Decrypt sensitive fields
-    const tenantConfig = { ...rawConfig };
-    for (const col of ENCRYPTED_COLUMNS) {
-      if (tenantConfig[col]) {
-        tenantConfig[col] = decrypt(tenantConfig[col]);
-      }
-    }
+    // Lazily refresh the MP OAuth token if it's about to expire (no-op for
+    // legacy static tokens — mp_token_expires_at NULL), then decrypt.
+    rawConfig = await ensureFreshMpAccessToken(client, rawConfig);
+    const tenantConfig: any = decryptPaymentConfigRow(rawConfig);
 
     // 4. Create a MercadoPago provider with tenant-specific credentials
     const paymentProvider = new MercadoPagoProvider({

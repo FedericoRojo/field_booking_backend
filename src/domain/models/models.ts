@@ -189,6 +189,13 @@ export interface TenantPaymentConfig {
   id: number;
   mp_access_token: string;       // Encrypted in DB, decrypted at runtime
   mp_webhook_secret: string;     // Encrypted in DB, decrypted at runtime
+  // OAuth (Mercado Pago Connect) fields — null for tenants configured manually
+  // with a static access token (those tokens never expire, so no refresh runs).
+  mp_refresh_token: string | null;    // Encrypted in DB, decrypted at runtime. Rotates on every refresh.
+  mp_user_id: string | null;          // MP account ID of the connected seller
+  mp_public_key: string | null;
+  mp_token_expires_at: string | null; // When mp_access_token expires; NULL = static token, never refresh
+  live_mode: boolean | null;          // Whether the connected MP account operates in live (real money) mode
   frontend_url: string;          // Tenant-specific frontend URL (for back_urls)
   backend_url: string;           // Backend URL (for notification_url)
   is_active: boolean;            // Whether online payments are enabled
