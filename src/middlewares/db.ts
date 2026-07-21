@@ -27,13 +27,10 @@ export const openDbConnection: RequestHandler = async (req, res, next) => {
             const configResult = await client.query('SELECT * FROM "TenantPaymentConfig" LIMIT 1');
             let rawConfig = configResult.rows[0] ?? null;
             if (rawConfig) {
-                // Lazily refresh the MP OAuth token if it's about to expire
-                // (no-op for legacy static tokens — mp_token_expires_at NULL).
                 rawConfig = await ensureFreshMpAccessToken(client, rawConfig);
             }
             tenantPaymentConfig = rawConfig ? decryptPaymentConfigRow(rawConfig) : null;
         } catch (configErr) {
-            // Table may not exist yet — treat as no config
             console.warn(`[DB] Could not read TenantPaymentConfig for tenant "${tenant}":`, configErr);
         }
 

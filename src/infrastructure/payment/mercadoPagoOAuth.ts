@@ -64,17 +64,25 @@ export function buildAuthorizationUrl(state: string): string {
 /**
  * Exchanges the authorization `code` (from the OAuth callback) for the
  * connected seller's tokens.
+ *
+ * ⚠️ MercadoPago always returns a live_mode:true (production) token unless the
+ * request includes `test_token: true` — this is true even when the
+ * authorizing account is one of MP's own test users. Set MP_OAUTH_TEST_MODE=true
+ * (env) while testing with test users; turn it off before connecting real
+ * tenants, since it forces every connection on the deployment into test mode.
  */
 export async function exchangeCodeForTokens(code: string): Promise<MercadoPagoOAuthTokens> {
   const { clientId, clientSecret, redirectUri } = getOAuthEnv();
-  const response = await getOAuthClient().create({
-    body: {
-      client_id: clientId,
-      client_secret: clientSecret,
-      code,
-      redirect_uri: redirectUri,
-    },
-  });
+  const body: Record<string, unknown> = {
+    client_id: clientId,
+    client_secret: clientSecret,
+    code,
+    redirect_uri: redirectUri,
+  };
+  if (process.env.MP_OAUTH_TEST_MODE === 'true') {
+    body.test_token = true;
+  }
+  const response = await getOAuthClient().create({ body: body as Parameters<OAuth['create']>[0]['body'] });
   return toTokens(response);
 }
 
