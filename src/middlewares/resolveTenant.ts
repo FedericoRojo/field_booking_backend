@@ -56,12 +56,16 @@ const allowedTenants = parseCsvSet(process.env.TENANT_ALLOWLIST).size
 export const resolveTenant: RequestHandler = (req, res, next) => {
   let host = '';
 
-  const originHeader = req.headers.origin;
+  // Top-level browser navigations (e.g. the Google login link, which is a plain
+  // <a href> to this backend) do not carry an Origin header — only fetch/XHR and
+  // POST navigations do. Fall back to Referer for those cases.
+  const originHeader = req.headers.origin || req.headers.referer;
   if (originHeader) {
     try {
       host = new URL(originHeader).hostname.trim().toLowerCase();
     } catch {
       res.status(400).json({ message: 'Missing hostname. Cannot resolve tenant.' });
+      return;
     }
   }
 
