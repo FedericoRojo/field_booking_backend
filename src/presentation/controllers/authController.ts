@@ -182,7 +182,9 @@ export const forgotPassword: RequestHandler = async (req, res, next) => {
 
         const token = generateResetToken(user.id, user.email, user.localAuth.password_hash);
 
-        const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
+        const tenantProfile = await res.locals.services.tenantProfileService.getProfile();
+        const fallbackFrontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
+        const frontendUrl = tenantProfile?.frontend_url || fallbackFrontendUrl;
         const resetLink = `${frontendUrl}/reset-password?token=${token}`;
         const fromEmail = process.env.RESEND_FROM_EMAIL || 'onboarding@resend.dev';
 
