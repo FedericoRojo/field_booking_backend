@@ -16,6 +16,15 @@ function isUniqueConstraintError(err: unknown): boolean {
     return typeof err === 'object' && err !== null && (err as any).code === '23505';
 }
 
+// Postgres reports the violated index/constraint name on 23505 errors, letting us
+// tell a phone collision apart from an email collision on the same generic catch.
+function getUniqueConstraintField(err: unknown): 'phone' | 'email' | 'unknown' {
+    const constraint = typeof err === 'object' && err !== null ? (err as any).constraint : undefined;
+    if (constraint === 'ux_user_phone') return 'phone';
+    if (constraint === 'ux_user_email_lower' || constraint === 'User_email_key') return 'email';
+    return 'unknown';
+}
+
 // ── Register helpers ──────────────────────────────────────────────────
 
 type RegisterParams = {
@@ -28,6 +37,10 @@ type RegisterParams = {
 
 async function rejectDuplicateLocalAuth(res: any): Promise<void> {
     res.status(409).json({ error: 'Email already registered' });
+}
+
+async function rejectDuplicatePhone(res: any): Promise<void> {
+    res.status(409).json({ error: 'Phone already registered' });
 }
 
 async function createNewAccount(
@@ -78,9 +91,24 @@ export const register: RequestHandler = async (req, res, next) => {
             return;
         }
 
+        const existingByPhone = await userService.getByPhone(normalizedPhone);
+        if (existingByPhone) {
+            await rejectDuplicatePhone(res);
+            return;
+        }
+
         await createNewAccount(res, userService, params);
     } catch (err) {
         if (isUniqueConstraintError(err)) {
+            const field = getUniqueConstraintField(err);
+            if (field === 'phone') {
+                await rejectDuplicatePhone(res);
+                return;
+            }
+            if (field === 'email') {
+                await rejectDuplicateLocalAuth(res);
+                return;
+            }
             res.status(409).json({ error: 'Identity already registered' });
             return;
         }
