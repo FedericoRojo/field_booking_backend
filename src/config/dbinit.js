@@ -6,6 +6,9 @@ CREATE TYPE role_enum AS ENUM ('BASIC', 'ADMIN');
 CREATE TYPE reservation_status_enum AS ENUM ('PENDING', 'CONFIRMED', 'CANCELLED', 'NO_SHOW', 'ATTENDED');
 CREATE TYPE payment_status AS ENUM ('PENDING', 'PROCESSING', 'PAID', 'FAILED', 'REFUNDED', 'CANCELLED');
 CREATE TYPE payment_type_enum AS ENUM ('deposit', 'remaining');
+-- Payment gateways the app knows how to talk to. Adding one (e.g. 'modo') means
+-- extending this type and registering a provider in paymentProviderRegistry.ts.
+CREATE TYPE payment_provider_enum AS ENUM ('mercadopago');
 
 CREATE TABLE "User" (
   id            SERIAL PRIMARY KEY,
@@ -128,21 +131,30 @@ CREATE TABLE "GuestData" (
   phone            VARCHAR(20) NOT NULL CHECK (phone ~ '^[0-9]{8,20}$')
 );
 
-CREATE TABLE "TenantPaymentConfig" (
-  id                  SERIAL PRIMARY KEY,
-  mp_access_token     TEXT NOT NULL,
-  mp_webhook_secret   TEXT NOT NULL DEFAULT '',
-  mp_refresh_token    TEXT,
-  mp_user_id          TEXT,
-  mp_public_key       TEXT,
-  mp_token_expires_at TIMESTAMPTZ,
-  live_mode           BOOLEAN,
-  frontend_url        TEXT NOT NULL DEFAULT 'http://localhost:5173',
-  backend_url         TEXT NOT NULL DEFAULT 'http://localhost:3001',
-  is_active           BOOLEAN NOT NULL DEFAULT false,
-  created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
+-- One row per payment gateway the tenant has configured. Credentials are stored
+-- with the same shape for every gateway (they are all OAuth2), so adding a new
+-- one needs no migration; the "extra" column absorbs gateway-specific settings.
+CREATE TABLE "TenantPaymentProviderConfig" (
+  id                SERIAL PRIMARY KEY,
+  provider          payment_provider_enum NOT NULL UNIQUE,
+  access_token      TEXT,                      -- encrypted at rest
+  refresh_token     TEXT,                      -- encrypted at rest
+  webhook_secret    TEXT NOT NULL DEFAULT '',  -- encrypted at rest
+  public_key        TEXT,
+  account_id        TEXT,                      -- gateway-side account/seller id
+  token_expires_at  TIMESTAMPTZ,               -- NULL = static legacy token, never refreshed
+  live_mode         BOOLEAN,
+  frontend_url      TEXT NOT NULL DEFAULT 'http://localhost:5173',
+  backend_url       TEXT NOT NULL DEFAULT 'http://localhost:3001',
+  is_active         BOOLEAN NOT NULL DEFAULT false,
+  extra             JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- A tenant may have several gateways configured but only one taking payments.
+CREATE UNIQUE INDEX ux_payment_provider_single_active
+  ON "TenantPaymentProviderConfig" (is_active) WHERE is_active;
 
 CREATE TABLE "TenantProfile" (
   id          SERIAL PRIMARY KEY,
@@ -168,9 +180,9 @@ CREATE TABLE "TenantBusinessConfig" (
 
 CREATE TABLE "PaymentMethod" (
   id SERIAL PRIMARY KEY,
-  name TEXT UNIQUE NOT NULL,         -- ej: 'cash', 'mercadopago', 'card', 'transfer'
-  display_name TEXT NOT NULL,        -- ej: 'Efectivo', 'Mercado Pago'
-  enabled BOOLEAN DEFAULT TRUE       
+  name TEXT UNIQUE NOT NULL,         -- ej: 'cash', 'online'
+  display_name TEXT NOT NULL,        -- ej: 'Efectivo', 'Pago online'
+  enabled BOOLEAN DEFAULT TRUE
 );
 
 CREATE TABLE "Payment" (
@@ -179,12 +191,14 @@ CREATE TABLE "Payment" (
    amount              NUMERIC(8,2) NOT NULL,
    paid_at             TIMESTAMPTZ,
    method_id           INTEGER NOT NULL REFERENCES "PaymentMethod"(id),
-   status              payment_status NOT NULL DEFAULT 'PENDING',  
+   status              payment_status NOT NULL DEFAULT 'PENDING',
    external_reference  TEXT,
    type                payment_type_enum NOT NULL,
    processing_started_at TIMESTAMPTZ,
-   mp_preference_id    TEXT,
-   mp_init_point       TEXT
+   -- Which gateway is handling this payment. NULL for cash payments.
+   provider              payment_provider_enum,
+   provider_checkout_id  TEXT,
+   provider_checkout_url TEXT
 );
 
 
@@ -194,9 +208,11 @@ CREATE UNIQUE INDEX ux_user_phone ON "User"(phone) WHERE phone IS NOT NULL;
 CREATE INDEX idx_reservation_field_interval ON "Reservation"(field_id, start_datetime, end_datetime);
 CREATE INDEX idx_reservation_user ON "Reservation"(user_id);
 
-INSERT INTO "PaymentMethod" (id, name, display_name, enabled) VALUES 
+-- Payment methods are gateway-agnostic: 'online' covers whichever provider the
+-- tenant has active (see "TenantPaymentProviderConfig").
+INSERT INTO "PaymentMethod" (id, name, display_name, enabled) VALUES
   (1, 'cash', 'Efectivo', true),
-  (2, 'mercadopago', 'Mercado Pago', true)
+  (2, 'online', 'Pago online', true)
 ON CONFLICT (id) DO NOTHING;
 `;
 

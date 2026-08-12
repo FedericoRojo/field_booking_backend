@@ -81,7 +81,7 @@ describe('Payment Flow Integration Tests', () => {
 
       expect(response.status).toBe(201);
       expect(response.body).toHaveProperty('id');
-      expect(response.body.preferenceUrl).toBe('https://sandbox.mercadopago.com.ar/checkout/v1/redirect?pref_id=mock_preference_id_123');
+      expect(response.body.checkoutUrl).toBe('https://sandbox.mercadopago.com.ar/checkout/v1/redirect?pref_id=mock_preference_id_123');
 
       // Verify DB state
       const client = await pool.connect();
@@ -92,7 +92,7 @@ describe('Payment Flow Integration Tests', () => {
 
         const payDb = await client.query('SELECT * FROM "Payment" WHERE reservation_id = $1', [response.body.id]);
         expect(payDb.rows[0].status).toBe(PaymentStatusEnum.PROCESSING);
-        expect(payDb.rows[0].mp_preference_id).toBe('mock_preference_id_123');
+        expect(payDb.rows[0].provider_checkout_id).toBe('mock_preference_id_123');
       } finally {
         client.release();
       }
@@ -121,9 +121,9 @@ describe('Payment Flow Integration Tests', () => {
         });
 
       // createDepositPayment re-throws when MP fails; there's no domain-error mapping
-      // for it in createReservation's catch block, so it falls through to next(err) → 500.
+      // for it in createReservation's catch block, so it falls through to next(err) â†’ 500.
       // The reservation + PENDING payment rows, however, were already committed before
-      // the MP call — so the client sees a hard failure even though the booking exists.
+      // the MP call â€” so the client sees a hard failure even though the booking exists.
       expect(response.status).toBe(500);
 
       const client = await pool.connect();
@@ -139,7 +139,7 @@ describe('Payment Flow Integration Tests', () => {
         const payDb = await client.query('SELECT * FROM "Payment" WHERE reservation_id = $1', [resDb.rows[0].id]);
         expect(payDb.rows.length).toBe(1);
         expect(payDb.rows[0].status).toBe(PaymentStatusEnum.PENDING);
-        expect(payDb.rows[0].mp_preference_id).toBeNull();
+        expect(payDb.rows[0].provider_checkout_id).toBeNull();
       } finally {
         client.release();
       }
@@ -215,11 +215,11 @@ describe('Payment Flow Integration Tests', () => {
         .set('Origin', `http://${TENANT}.localhost`);
 
       expect(response.status).toBe(200);
-      expect(response.body.preferenceUrl).toBe('https://sandbox.mercadopago.com.ar/checkout/v1/redirect?pref_id=mock_preference_id_123');
+      expect(response.body.checkoutUrl).toBe('https://sandbox.mercadopago.com.ar/checkout/v1/redirect?pref_id=mock_preference_id_123');
     });
 
     it('2.b.2.1 Si payment.status == PROCESSING y NO expiro => devuelve el mismo init_point SIN llamar a MP', async () => {
-      // Interceptors are set up but must NOT be consumed — TTL is still active,
+      // Interceptors are set up but must NOT be consumed â€” TTL is still active,
       // so retryPayment should short-circuit and never contact MercadoPago.
       const searchScope = nock('https://api.mercadopago.com')
         .get(uri => uri.includes('/v1/payments/search'))
@@ -232,7 +232,7 @@ describe('Payment Flow Integration Tests', () => {
       try {
         await client.query(`SET search_path TO "${TENANT}", public`);
         await client.query(
-          `INSERT INTO "Payment" (reservation_id, amount, method_id, status, type, processing_started_at, mp_preference_id, mp_init_point)
+          `INSERT INTO "Payment" (reservation_id, amount, method_id, status, type, processing_started_at, provider_checkout_id, provider_checkout_url)
            VALUES ($1, 1500, 2, 'PROCESSING', 'deposit', now(), 'existing_pref', 'existing_url')`, [resId]
         );
       } finally {
@@ -245,7 +245,7 @@ describe('Payment Flow Integration Tests', () => {
         .set('Origin', `http://${TENANT}.localhost`);
 
       expect(response.status).toBe(200);
-      expect(response.body.preferenceUrl).toBe('existing_url');
+      expect(response.body.checkoutUrl).toBe('existing_url');
 
       // MP must NOT have been contacted while the TTL is still active
       expect(searchScope.isDone()).toBe(false);
@@ -259,7 +259,7 @@ describe('Payment Flow Integration Tests', () => {
           `SELECT * FROM "Payment" WHERE reservation_id = $1 AND type = 'deposit'`, [resId]
         );
         expect(payCheck.rows[0].status).toBe('PROCESSING');
-        expect(payCheck.rows[0].mp_preference_id).toBe('existing_pref');
+        expect(payCheck.rows[0].provider_checkout_id).toBe('existing_pref');
       } finally {
         verifyClient.release();
       }
@@ -283,7 +283,7 @@ describe('Payment Flow Integration Tests', () => {
       try {
         await client.query(`SET search_path TO "${TENANT}", public`);
         const pQuery = await client.query(
-          `INSERT INTO "Payment" (reservation_id, amount, method_id, status, type, processing_started_at, mp_preference_id)
+          `INSERT INTO "Payment" (reservation_id, amount, method_id, status, type, processing_started_at, provider_checkout_id)
            VALUES ($1, 1500, 2, 'PROCESSING', 'deposit', '2020-01-01T10:00:00Z', 'old_pref') RETURNING id`, [resId]
         );
         paymentId = pQuery.rows[0].id;
@@ -346,10 +346,10 @@ describe('Payment Flow Integration Tests', () => {
       }
     });
 
-    it('Llega webhook para un payment inexistente → corta limpio 200 OK', async () => {
-      // El webhook está expuesto sin auth.
-      // Envía external_reference inventado.
-      // Aquí en webhook no se llama a get payment porque MP envía el id, pero sí se llama a verificarPayment!
+    it('Llega webhook para un payment inexistente â†’ corta limpio 200 OK', async () => {
+      // El webhook estÃ¡ expuesto sin auth.
+      // EnvÃ­a external_reference inventado.
+      // AquÃ­ en webhook no se llama a get payment porque MP envÃ­a el id, pero sÃ­ se llama a verificarPayment!
       nock('https://api.mercadopago.com')
         .get('/v1/payments/999')
         .reply(200, { id: 999, status: 'approved', external_reference: `${TENANT}:99999` });

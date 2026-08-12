@@ -1,5 +1,15 @@
 import { reconcileIfExpired } from '../../../utils/reconciliation';
 import { PaymentStatusEnum, ReservationStatusEnum, PaymentTypeEnum, PaymentMethodId } from '../../../domain/models/models';
+import { ProviderPaymentStatusEnum } from '../../../domain/payment/IPaymentProvider';
+
+// Builds the normalized status object a provider returns from
+// findPaymentByExternalReference — what the gateway "said" about the payment.
+const providerStatus = (status: ProviderPaymentStatusEnum, rawStatus = status.toLowerCase()) => ({
+  status,
+  rawStatus,
+  externalReference: '1',
+  id: 'gw-1',
+});
 
 describe('reconcileIfExpired', () => {
   let mockPaymentService: any;
@@ -70,7 +80,7 @@ describe('reconcileIfExpired', () => {
     };
     const reservation = { id: 10, status: ReservationStatusEnum.PENDING, final_price: 1500 };
 
-    mockPaymentService.paymentProvider.findPaymentByExternalReference.mockResolvedValue({ status: 'approved' });
+    mockPaymentService.paymentProvider.findPaymentByExternalReference.mockResolvedValue(providerStatus(ProviderPaymentStatusEnum.APPROVED));
     mockReservationService.getById.mockResolvedValue(reservation);
     mockReservationService.confirmIfPending.mockResolvedValue(true);
 
@@ -91,7 +101,7 @@ describe('reconcileIfExpired', () => {
     };
     const reservation = { id: 10, status: ReservationStatusEnum.PENDING };
 
-    mockPaymentService.paymentProvider.findPaymentByExternalReference.mockResolvedValue({ status: 'rejected' });
+    mockPaymentService.paymentProvider.findPaymentByExternalReference.mockResolvedValue(providerStatus(ProviderPaymentStatusEnum.REJECTED));
     mockReservationService.getById.mockResolvedValue(reservation);
 
     await reconcileIfExpired(payment as any, mockPaymentService, mockReservationService);
@@ -99,20 +109,20 @@ describe('reconcileIfExpired', () => {
     expect(mockPaymentService.paymentRepo.updatePaymentStatus).toHaveBeenCalledWith(1, PaymentStatusEnum.CANCELLED);
     expect(mockReservationService.update).toHaveBeenCalledWith(10, expect.objectContaining({
       status: ReservationStatusEnum.CANCELLED,
-      cancellation_reason: 'MP_REJECTED'
+      cancellation_reason: 'PROVIDER_REJECTED'
     }));
   });
 
   it('should call MP and extend TTL if TTL expired but MP says pending/in_process', async () => {
-    const payment = { 
-      id: 1, 
-      status: PaymentStatusEnum.PROCESSING, 
+    const payment = {
+      id: 1,
+      status: PaymentStatusEnum.PROCESSING,
       processing_started_at: '2025-01-01T11:30:00Z',
-      mp_preference_id: 'pref_1',
-      mp_init_point: 'url'
+      provider_checkout_id: 'pref_1',
+      provider_checkout_url: 'url'
     };
 
-    mockPaymentService.paymentProvider.findPaymentByExternalReference.mockResolvedValue({ status: 'pending' });
+    mockPaymentService.paymentProvider.findPaymentByExternalReference.mockResolvedValue(providerStatus(ProviderPaymentStatusEnum.PENDING));
 
     await reconcileIfExpired(payment as any, mockPaymentService, mockReservationService);
 
@@ -131,7 +141,7 @@ describe('reconcileIfExpired', () => {
     };
     const reservation = { id: 10, status: ReservationStatusEnum.PENDING };
 
-    mockPaymentService.paymentProvider.findPaymentByExternalReference.mockResolvedValue({ status: 'cancelled' });
+    mockPaymentService.paymentProvider.findPaymentByExternalReference.mockResolvedValue(providerStatus(ProviderPaymentStatusEnum.CANCELLED));
     mockReservationService.getById.mockResolvedValue(reservation);
 
     await reconcileIfExpired(payment as any, mockPaymentService, mockReservationService);
@@ -139,7 +149,7 @@ describe('reconcileIfExpired', () => {
     expect(mockPaymentService.paymentRepo.updatePaymentStatus).toHaveBeenCalledWith(1, PaymentStatusEnum.CANCELLED);
     expect(mockReservationService.update).toHaveBeenCalledWith(10, expect.objectContaining({
       status: ReservationStatusEnum.CANCELLED,
-      cancellation_reason: 'MP_CANCELLED'
+      cancellation_reason: 'PROVIDER_CANCELLED'
     }));
   });
 
@@ -179,7 +189,7 @@ describe('reconcileIfExpired', () => {
     expect(mockPaymentService.paymentRepo.updatePaymentStatus).toHaveBeenCalledWith(1, PaymentStatusEnum.CANCELLED);
     expect(mockReservationService.update).toHaveBeenCalledWith(10, expect.objectContaining({
       status: ReservationStatusEnum.CANCELLED,
-      cancellation_reason: 'PROCESSING_TTL_EXPIRED_NO_MP_PAYMENT'
+      cancellation_reason: 'PROCESSING_TTL_EXPIRED_NO_PROVIDER_PAYMENT'
     }));
   });
 });

@@ -36,7 +36,7 @@ async function main() {
     console.log('Próximos pasos para reconstruir:');
     console.log(`  1. npx ts-node src/config/dbinit.js ${tenant}`);
     console.log(`  2. npx ts-node src/config/setupTenantProfile.ts ${tenant} "<nombre>" ...`);
-    console.log('  3. Conectar MercadoPago desde /admin/payments (OAuth)');
+    console.log('  3. Conectar una pasarela de pago desde /admin/payments (OAuth)');
   } catch (err) {
     console.error('Error al borrar el schema:', err);
     process.exitCode = 1;

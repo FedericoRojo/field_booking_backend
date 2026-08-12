@@ -1,10 +1,16 @@
 import { Request, Response, NextFunction } from 'express';
 import { ServiceLocator } from '../../infrastructure/serviceLocator';
-import { PaymentMethodId, PaymentStatusEnum, ReservationStatusEnum, PaymentTypeEnum } from '../../domain/models/models';
+import { PaymentMethodId, PaymentProviderEnum, PaymentStatusEnum, ReservationStatusEnum, PaymentTypeEnum } from '../../domain/models/models';
+import {
+  IPaymentProvider,
+  ProviderPaymentStatus,
+  ProviderPaymentStatusEnum,
+  ProviderWebhookRequest,
+} from '../../domain/payment/IPaymentProvider';
 import { pool } from '../../infrastructure/db';
-import { MercadoPagoProvider } from '../../infrastructure/payment/MercadoPagoProvider';
-import { decryptPaymentConfigRow } from '../../repositories/tenantPaymentConfig/paymentConfigEncryption';
-import { ensureFreshMpAccessToken } from '../../utils/mpTokenRefresh';
+import { createPaymentProvider, isSupportedPaymentProvider } from '../../infrastructure/payment/paymentProviderRegistry';
+import { decryptPaymentConfigRow } from '../../repositories/tenantPaymentProviderConfig/paymentConfigEncryption';
+import { ensureFreshAccessToken } from '../../utils/providerTokenRefresh';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -17,6 +23,15 @@ const TENANT_NAME_REGEX = /^[a-z0-9_]{1,63}$/;
 
 function quotePgIdentifier(identifier: string): string {
   return `"${identifier.replace(/"/g, '""')}"`;
+}
+
+/** Reduces an Express request to the plain shape providers understand. */
+function toProviderWebhookRequest(req: Request): ProviderWebhookRequest {
+  return {
+    headers: req.headers as Record<string, string | string[] | undefined>,
+    query: req.query as Record<string, unknown>,
+    body: req.body,
+  };
 }
 
 /**
@@ -35,32 +50,31 @@ function parseTenantExternalReference(externalRef: string): { tenant: string; pa
   return { tenant, paymentId };
 }
 
-async function fetchMpPaymentStatus(
-  paymentId: string,
-  paymentProvider: any,
-): Promise<{ status: string; external_reference: string; id: string } | null> {
+async function fetchProviderPaymentStatus(
+  providerPaymentId: string,
+  paymentProvider: IPaymentProvider,
+): Promise<ProviderPaymentStatus | null> {
   try {
-    return await paymentProvider.verifyPayment(paymentId);
-  } catch (mpError: any) {
-    const statusCode = mpError?.status ?? mpError?.cause?.[0]?.code;
-    if (statusCode === 404 || mpError?.error === 'not_found') {
-      console.warn(`[Webhook] MP payment ID "${paymentId}" not found — ignoring.`);
+    return await paymentProvider.verifyPayment(providerPaymentId);
+  } catch (providerError: any) {
+    if (paymentProvider.isPaymentNotFoundError(providerError)) {
+      console.warn(`[Webhook] Gateway payment ID "${providerPaymentId}" not found — ignoring.`);
       return null;
     }
-    // Wrap plain MP error objects so they log correctly
-    throw new Error(typeof mpError === 'object' ? JSON.stringify(mpError) : String(mpError));
+    // Wrap plain gateway error objects so they log correctly
+    throw new Error(typeof providerError === 'object' ? JSON.stringify(providerError) : String(providerError));
   }
 }
 
 export async function resolveInternalPaymentRecord(
-  paymentStatus: { external_reference: string; status?: string },
+  paymentStatus: { externalReference: string; status?: ProviderPaymentStatusEnum },
   paymentRepo: any,
 ): Promise<any | null | false> {
-  const parsed = parseTenantExternalReference(paymentStatus.external_reference);
-  const internalPaymentId = parsed?.paymentId ?? Number(paymentStatus.external_reference);
+  const parsed = parseTenantExternalReference(paymentStatus.externalReference);
+  const internalPaymentId = parsed?.paymentId ?? Number(paymentStatus.externalReference);
 
   if (!internalPaymentId || Number.isNaN(internalPaymentId)) {
-    console.warn(`[Webhook] Unknown external_reference: "${paymentStatus.external_reference}"`);
+    console.warn(`[Webhook] Unknown external reference: "${paymentStatus.externalReference}"`);
     return null;
   }
   const paymentRecord = await paymentRepo.getPaymentById(internalPaymentId);
@@ -78,9 +92,9 @@ export async function resolveInternalPaymentRecord(
   // (race condition: webhook approved arrives after lazy reconciliation cancelled the payment)
   const terminalStates = [PaymentStatusEnum.FAILED, PaymentStatusEnum.CANCELLED, PaymentStatusEnum.REFUNDED];
   if (terminalStates.includes(paymentRecord.status)) {
-    if (paymentStatus.status === 'approved') {
+    if (paymentStatus.status === ProviderPaymentStatusEnum.APPROVED) {
       // Webhook has priority — allow processing to re-open or handle the late approval
-      console.warn(`[Webhook] Payment ${internalPaymentId} is ${paymentRecord.status} but MP says approved — processing late approval.`);
+      console.warn(`[Webhook] Payment ${internalPaymentId} is ${paymentRecord.status} but the gateway says approved — processing late approval.`);
       return paymentRecord;
     }
     console.log(`[Webhook] Payment ${internalPaymentId} already in terminal state ${paymentRecord.status} — ignoring.`);
@@ -92,17 +106,6 @@ export async function resolveInternalPaymentRecord(
 
 
 
-/**
- * Applies the appropriate domain state changes based on the MercadoPago
- * payment status (`approved`, `rejected`, `cancelled`, `pending`, `in_process`).
- *
- * Key behaviors:
- * - `approved`: marks payment PAID, confirms reservation. Handles race condition
- *   where lazy reconciliation already cancelled the reservation.
- * - `rejected`/`cancelled`: marks payment FAILED/CANCELLED and cancels the reservation.
- * - `pending`/`in_process`: maintains/moves payment to PROCESSING.
- * - Unknown statuses: logged explicitly instead of silently ignored.
- */
 async function handleApprovedPayment(
   paymentStatus: any,
   paymentRecord: any,
@@ -176,7 +179,7 @@ async function handleApprovedPayment(
         console.error(
           `[Webhook] CRITICAL: Payment ${paymentRecord.id} approved but could not re-open reservation ${reservation.id} ` +
           `— slot overlap detected (constraint violation). Manual refund required. ` +
-          `MP Payment ID: ${paymentStatus.id}. Error: ${constraintErr.message}`
+          `Gateway payment ID: ${paymentStatus.id}. Error: ${constraintErr.message}`
         );
       }
     } else {
@@ -185,7 +188,7 @@ async function handleApprovedPayment(
       console.error(
         `[Webhook] CRITICAL: Payment ${paymentRecord.id} approved but reservation ${reservation.id} ` +
         `was already cancelled and slot is taken. Manual refund required. ` +
-        `MP Payment ID: ${paymentStatus.id}`
+        `Gateway payment ID: ${paymentStatus.id}`
       );
     }
   }
@@ -240,10 +243,10 @@ async function handleProcessingPayment(
   await paymentService.paymentRepo.updatePaymentToProcessing(
     paymentRecord.id,
     new Date().toISOString(),
-    paymentRecord.mp_preference_id || '',
-    paymentRecord.mp_init_point || '',
+    paymentRecord.provider_checkout_id || '',
+    paymentRecord.provider_checkout_url || '',
   );
-  console.log(`[Webhook] Payment ${paymentRecord.id} status '${paymentStatus.status}' — maintaining PROCESSING.`);
+  console.log(`[Webhook] Payment ${paymentRecord.id} status '${paymentStatus.rawStatus}' — maintaining PROCESSING.`);
 }
 
 
@@ -251,116 +254,136 @@ function handleUnhandledPaymentStatus(
   paymentStatus: any,
   paymentRecord: any,
 ): void {
-  // Unknown MP status — log explicitly instead of ignoring silently
+  // Status we don't model — log explicitly instead of ignoring silently
   console.warn(
-    `[Webhook] Unhandled MercadoPago status "${paymentStatus.status}" for payment ${paymentRecord.id}. ` +
-    `MP Payment ID: ${paymentStatus.id}. No action taken.`
+    `[Webhook] Unhandled gateway status "${paymentStatus.rawStatus}" for payment ${paymentRecord.id}. ` +
+    `Gateway payment ID: ${paymentStatus.id}. No action taken.`
   );
 }
 
 /**
- * Applies the appropriate domain state changes based on the MercadoPago
- * payment status (`approved`, `rejected`, `cancelled`, `pending`, `in_process`).
+ * Applies the appropriate domain state changes based on the gateway's payment status.
  *
  * Key behaviors:
- * - `approved`: marks payment PAID, confirms reservation. Handles race condition
+ * - APPROVED: marks payment PAID, confirms reservation. Handles race condition
  *   where lazy reconciliation already cancelled the reservation.
- * - `rejected`/`cancelled`: marks payment FAILED/CANCELLED and cancels the reservation.
- * - `pending`/`in_process`: maintains/moves payment to PROCESSING.
- * - Unknown statuses: logged explicitly instead of silently ignored.
+ * - REJECTED/CANCELLED: marks payment FAILED/CANCELLED and cancels the reservation.
+ * - PENDING/IN_PROCESS: maintains/moves payment to PROCESSING.
+ * - Anything else: logged explicitly instead of silently ignored.
+ *
+ * See docs/payment-state-machine.md for the full table.
  */
 export async function handlePaymentStatusChange(
-  paymentStatus: any,
+  paymentStatus: ProviderPaymentStatus,
   paymentRecord: any,
   paymentService: any,
   reservationService: any,
 ): Promise<void> {
-  if (paymentStatus.status === 'approved') {
-    await handleApprovedPayment(paymentStatus, paymentRecord, paymentService, reservationService);
-  } else if (paymentStatus.status === 'rejected') {
-    await handleRejectedPayment(paymentRecord, paymentService, reservationService);
-  } else if (paymentStatus.status === 'cancelled') {
-    await handleCancelledPayment(paymentRecord, paymentService, reservationService);
-  } else if (paymentStatus.status === 'pending' || paymentStatus.status === 'in_process') {
-    await handleProcessingPayment(paymentStatus, paymentRecord, paymentService);
-  } else {
-    handleUnhandledPaymentStatus(paymentStatus, paymentRecord);
+  switch (paymentStatus.status) {
+    case ProviderPaymentStatusEnum.APPROVED:
+      await handleApprovedPayment(paymentStatus, paymentRecord, paymentService, reservationService);
+      break;
+    case ProviderPaymentStatusEnum.REJECTED:
+      await handleRejectedPayment(paymentRecord, paymentService, reservationService);
+      break;
+    case ProviderPaymentStatusEnum.CANCELLED:
+      await handleCancelledPayment(paymentRecord, paymentService, reservationService);
+      break;
+    case ProviderPaymentStatusEnum.PENDING:
+    case ProviderPaymentStatusEnum.IN_PROCESS:
+      await handleProcessingPayment(paymentStatus, paymentRecord, paymentService);
+      break;
+    default:
+      handleUnhandledPaymentStatus(paymentStatus, paymentRecord);
   }
 }
 
 /**
- * POST /payment/webhook/:tenant
+ * POST /payment/webhook/:provider/:tenant
+ * POST /payment/webhook/:tenant            (legacy alias, assumes MercadoPago)
  *
- * MercadoPago webhook handler. This endpoint does NOT go through the normal
- * resolveTenant + openDbConnection middleware chain because MercadoPago calls
- * a fixed URL without tenant headers/subdomains. Instead, the tenant is
- * extracted from the URL parameter and we manage our own DB connection.
+ * Payment gateway webhook handler. This endpoint does NOT go through the normal
+ * resolveTenant + openDbConnection middleware chain because gateways call a
+ * fixed URL without tenant headers/subdomains. Instead, the tenant is extracted
+ * from the URL parameter and we manage our own DB connection.
+ *
+ * Signature verification and notification parsing are delegated to the provider,
+ * so this handler stays gateway-agnostic.
  */
-export const handleMercadoPagoWebhook = async (req: Request, res: Response, next: NextFunction) => {
+export const handlePaymentWebhook = async (req: Request, res: Response, next: NextFunction) => {
   let client: any = null;
   try {
-    // 1. Extract and validate tenant from URL
+    // 1. Extract and validate tenant and gateway from the URL. The legacy route
+    // carries no :provider — those notifications belong to MercadoPago, the only
+    // gateway that existed when that URL was handed out.
     const tenant = String(req.params.tenant || '').trim().toLowerCase();
 
     if (!tenant || !TENANT_NAME_REGEX.test(tenant)) {
       return res.status(400).send('Invalid tenant');
     }
 
-    const body = req.body || {};
-    const { id, type, data } = body;
-
-    if (type !== 'payment' && !req.query['data.id']) {
-      return res.status(200).send('Ignored');
-    }
-
-    const paymentId = String(data?.id ?? req.query['data.id'] ?? id ?? '');
-    if (!paymentId) {
-      return res.status(400).send('Missing payment ID');
+    const providerParam = String(req.params.provider || PaymentProviderEnum.MERCADO_PAGO).trim().toLowerCase();
+    if (!isSupportedPaymentProvider(providerParam)) {
+      console.warn(`[Webhook] Unknown payment provider "${providerParam}" in URL — ignoring.`);
+      return res.status(400).send('Invalid provider');
     }
 
     // 2. Open DB connection and set tenant schema
     client = await pool.connect();
     await client.query(`SET search_path TO ${quotePgIdentifier(tenant)}, public`);
 
-    // 3. Read tenant payment config
-    const configResult = await client.query('SELECT * FROM "TenantPaymentConfig" LIMIT 1');
+    // 3. Read the tenant's config for this gateway
+    const configResult = await client.query(
+      'SELECT * FROM "TenantPaymentProviderConfig" WHERE provider = $1 LIMIT 1',
+      [providerParam],
+    );
     let rawConfig = configResult.rows[0];
 
     if (!rawConfig || !rawConfig.is_active) {
-      console.warn(`[Webhook] Tenant "${tenant}" has no active payment config — ignoring.`);
+      console.warn(`[Webhook] Tenant "${tenant}" has no active "${providerParam}" config — ignoring.`);
       return res.status(200).send('OK');
     }
 
-    // Lazily refresh the MP OAuth token if it's about to expire (no-op for
-    // legacy static tokens — mp_token_expires_at NULL), then decrypt.
-    rawConfig = await ensureFreshMpAccessToken(client, rawConfig);
-    const tenantConfig: any = decryptPaymentConfigRow(rawConfig);
+    // Lazily refresh the OAuth token if it's about to expire (no-op for
+    // legacy static tokens — token_expires_at NULL), then decrypt.
+    rawConfig = await ensureFreshAccessToken(client, rawConfig);
+    const tenantConfig = decryptPaymentConfigRow(rawConfig);
 
-    // 4. Create a MercadoPago provider with tenant-specific credentials
-    const paymentProvider = new MercadoPagoProvider({
-      accessToken: tenantConfig.mp_access_token,
-      frontendUrl: tenantConfig.frontend_url,
-      backendUrl: tenantConfig.backend_url,
-      tenant,
-    });
+    // 4. Build the gateway client with tenant-specific credentials
+    const paymentProvider = createPaymentProvider(tenantConfig, tenant);
+    if (!paymentProvider) {
+      console.warn(`[Webhook] Could not build "${providerParam}" provider for tenant "${tenant}" — ignoring.`);
+      return res.status(200).send('OK');
+    }
+
+    const webhookRequest = toProviderWebhookRequest(req);
 
     // 5. Verify webhook signature using tenant-specific secret
-    if (tenantConfig.mp_webhook_secret && !paymentProvider.verifyWebhookSignature(req, tenantConfig.mp_webhook_secret)) {
+    if (tenantConfig.webhook_secret && !paymentProvider.verifyWebhookSignature(webhookRequest, tenantConfig.webhook_secret)) {
       return res.status(400).send('Invalid signature');
     }
 
-    // 6. Verify the payment with MercadoPago
-    const paymentStatus = await fetchMpPaymentStatus(paymentId, paymentProvider);
+    // 6. Let the gateway tell us what this notification is about
+    const parsedWebhook = paymentProvider.parseWebhookNotification(webhookRequest);
+    if (parsedWebhook.action === 'ignore') {
+      return res.status(200).send('Ignored');
+    }
+    if (parsedWebhook.action === 'invalid') {
+      return res.status(400).send(parsedWebhook.reason);
+    }
+
+    // 7. Verify the payment with the gateway
+    const paymentStatus = await fetchProviderPaymentStatus(parsedWebhook.providerPaymentId, paymentProvider);
     if (!paymentStatus) return res.status(200).send('OK');
 
-    // 7. Validate that the external_reference tenant matches the URL tenant
-    const parsed = parseTenantExternalReference(paymentStatus.external_reference);
+    // 8. Validate that the external reference's tenant matches the URL tenant
+    const parsed = parseTenantExternalReference(paymentStatus.externalReference);
     if (parsed && parsed.tenant !== tenant) {
-      console.warn(`[Webhook] Tenant mismatch: URL="${tenant}", external_reference="${parsed.tenant}"`);
+      console.warn(`[Webhook] Tenant mismatch: URL="${tenant}", external reference="${parsed.tenant}"`);
       return res.status(400).send('Tenant mismatch');
     }
 
-    // 8. Resolve internal payment record and process status change
+    // 9. Resolve internal payment record and process status change
     const { PaymentRepositorySQL } = await import('../../repositories/payment/PaymentRepositorySQL');
     const { ReservationRepositorySQL } = await import('../../repositories/reservation/ReservationRepositorySQL');
     const { reservationServiceFactory } = await import('../../repositories/reservation/reservationServiceFactory');
@@ -378,7 +401,7 @@ export const handleMercadoPagoWebhook = async (req: Request, res: Response, next
 
     return res.status(200).send('OK');
   } catch (err) {
-    console.error('Error handling MP Webhook:', err);
+    console.error('Error handling payment webhook:', err);
     next(err);
   } finally {
     if (client) {

@@ -50,15 +50,15 @@ async function createServicesForTenant(client: any) {
   const reservationRepo = new ReservationRepositorySQL(client);
 
   // Read tenant payment config for provider
-  const configResult = await client.query('SELECT * FROM "TenantPaymentConfig" LIMIT 1');
+  const configResult = await client.query('SELECT * FROM "TenantPaymentProviderConfig" WHERE is_active LIMIT 1');
   const rawConfig = configResult.rows[0];
   const tenantConfig = { ...rawConfig };
-  for (const col of ['mp_access_token', 'mp_webhook_secret'] as const) {
+  for (const col of ['access_token', 'webhook_secret'] as const) {
     if (tenantConfig[col]) tenantConfig[col] = decrypt(tenantConfig[col]);
   }
 
   const paymentProvider = new MercadoPagoProvider({
-    accessToken: tenantConfig.mp_access_token,
+    accessToken: tenantConfig.access_token,
     frontendUrl: tenantConfig.frontend_url || 'http://localhost:5173',
     backendUrl: tenantConfig.backend_url || 'http://localhost:3001',
     tenant: TENANT,
@@ -98,10 +98,10 @@ describe('Race Condition Tests (Phase 3)', () => {
   });
 
   // =========================================================================
-  // TEST 1: Webhook duplicado simultáneo (mismo approved × 2)
+  // TEST 1: Webhook duplicado simultÃ¡neo (mismo approved Ã— 2)
   // =========================================================================
-  describe('Test 1: Webhook duplicado simultáneo', () => {
-    it('no debe duplicar paymentRemaining cuando dos webhooks approved llegan simultáneamente', async () => {
+  describe('Test 1: Webhook duplicado simultÃ¡neo', () => {
+    it('no debe duplicar paymentRemaining cuando dos webhooks approved llegan simultÃ¡neamente', async () => {
       const ITERATIONS = 3;
 
       for (let iteration = 0; iteration < ITERATIONS; iteration++) {
@@ -126,7 +126,7 @@ describe('Race Condition Tests (Phase 3)', () => {
           resId = resQ.rows[0].id;
 
           const payQ = await client.query(
-            `INSERT INTO "Payment" (reservation_id, amount, method_id, status, type, processing_started_at, mp_preference_id)
+            `INSERT INTO "Payment" (reservation_id, amount, method_id, status, type, processing_started_at, provider_checkout_id)
              VALUES ($1, 1500, 2, 'PROCESSING', 'deposit', $2, 'pref_123') RETURNING id`,
             [resId, new Date().toISOString()]
           );
@@ -160,7 +160,7 @@ describe('Race Condition Tests (Phase 3)', () => {
             .send({ type: 'payment', data: { id: mpPaymentId } }),
         ]);
 
-        // Both should succeed (200 OK) — neither should crash
+        // Both should succeed (200 OK) â€” neither should crash
         for (const result of results) {
           expect(result.status).toBe('fulfilled');
           if (result.status === 'fulfilled') {
@@ -211,9 +211,9 @@ describe('Race Condition Tests (Phase 3)', () => {
   });
 
   // =========================================================================
-  // TEST 2: Webhook + reconcileIfExpired() simultáneos
+  // TEST 2: Webhook + reconcileIfExpired() simultÃ¡neos
   // =========================================================================
-  describe('Test 2: Webhook + reconcileIfExpired() simultáneos', () => {
+  describe('Test 2: Webhook + reconcileIfExpired() simultÃ¡neos', () => {
     it('solo uno debe crear el REMAINING cuando ambos procesan el mismo payment PROCESSING', async () => {
       const ITERATIONS = 3;
 
@@ -240,7 +240,7 @@ describe('Race Condition Tests (Phase 3)', () => {
 
           // Payment in PROCESSING with EXPIRED TTL (so reconcileIfExpired actually queries MP)
           const payQ = await client.query(
-            `INSERT INTO "Payment" (reservation_id, amount, method_id, status, type, processing_started_at, mp_preference_id, external_reference)
+            `INSERT INTO "Payment" (reservation_id, amount, method_id, status, type, processing_started_at, provider_checkout_id, external_reference)
              VALUES ($1, 1500, 2, 'PROCESSING', 'deposit', '2020-01-01T10:00:00Z', 'pref_456', '') RETURNING *`,
             [resId]
           );
@@ -252,7 +252,7 @@ describe('Race Condition Tests (Phase 3)', () => {
 
         const mpPaymentId = 8880 + iteration;
 
-        // Mock MP for webhook verify + reconcile search — both will hit MP
+        // Mock MP for webhook verify + reconcile search â€” both will hit MP
         nock('https://api.mercadopago.com')
           .get(`/v1/payments/${mpPaymentId}`)
           .reply(200, {
@@ -330,10 +330,10 @@ describe('Race Condition Tests (Phase 3)', () => {
   });
 
   // =========================================================================
-  // TEST 3: Dos retryPayment() simultáneos con payment PENDING
+  // TEST 3: Dos retryPayment() simultÃ¡neos con payment PENDING
   // =========================================================================
-  describe('Test 3: Dos retryPayment() simultáneos (payment PENDING)', () => {
-    it('solo una preference debe ser reclamada atómicamente (claimPendingPaymentForProcessing)', async () => {
+  describe('Test 3: Dos retryPayment() simultÃ¡neos (payment PENDING)', () => {
+    it('solo una preference debe ser reclamada atÃ³micamente (claimPendingPaymentForProcessing)', async () => {
       const tomorrow = new Date();
       tomorrow.setDate(tomorrow.getDate() + 4);
       tomorrow.setHours(10, 0, 0, 0);
@@ -361,7 +361,7 @@ describe('Race Condition Tests (Phase 3)', () => {
         client.release();
       }
 
-      // Mock MP preferences — allow 2 calls (one might be wasted)
+      // Mock MP preferences â€” allow 2 calls (one might be wasted)
       nock('https://api.mercadopago.com')
         .post(uri => uri.includes('/checkout/preferences'))
         .times(2)
@@ -387,11 +387,11 @@ describe('Race Condition Tests (Phase 3)', () => {
         expect(result.status).toBe('fulfilled');
         if (result.status === 'fulfilled') {
           expect(result.value.status).toBe(200);
-          expect(result.value.body.preferenceUrl).toBeDefined();
+          expect(result.value.body.checkoutUrl).toBeDefined();
         }
       }
 
-      // INVARIANT: Payment should be in PROCESSING with exactly one mp_preference_id
+      // INVARIANT: Payment should be in PROCESSING with exactly one provider_checkout_id
       const verifyClient = await pool.connect();
       try {
         await verifyClient.query(`SET search_path TO "${TENANT}", public`);
@@ -401,7 +401,7 @@ describe('Race Condition Tests (Phase 3)', () => {
         );
         expect(payCheck.rows.length).toBe(1);
         expect(payCheck.rows[0].status).toBe('PROCESSING');
-        expect(payCheck.rows[0].mp_preference_id).toBe('pref_race_test');
+        expect(payCheck.rows[0].provider_checkout_id).toBe('pref_race_test');
       } finally {
         verifyClient.release();
       }
@@ -409,9 +409,9 @@ describe('Race Condition Tests (Phase 3)', () => {
   });
 
   // =========================================================================
-  // TEST 4: createReservation() paralelo al webhook approved (resurrección)
+  // TEST 4: createReservation() paralelo al webhook approved (resurrecciÃ³n)
   // =========================================================================
-  describe('Test 4: createReservation() + webhook resurrection simultáneos', () => {
+  describe('Test 4: createReservation() + webhook resurrection simultÃ¡neos', () => {
     it('nunca debe haber dos reservas activas para el mismo slot', async () => {
       const tomorrow = new Date();
       tomorrow.setDate(tomorrow.getDate() + 5);
@@ -428,13 +428,13 @@ describe('Race Condition Tests (Phase 3)', () => {
 
         const resQ = await client.query(
           `INSERT INTO "Reservation" (user_id, field_id, availability_id, start_datetime, end_datetime, final_price, status, cancelled_at, cancellation_reason)
-           VALUES ($1, $2, $3, $4, $5, 5000, 'CANCELLED', now(), 'PROCESSING_TTL_EXPIRED_NO_MP_PAYMENT') RETURNING id`,
+           VALUES ($1, $2, $3, $4, $5, 5000, 'CANCELLED', now(), 'PROCESSING_TTL_EXPIRED_NO_PROVIDER_PAYMENT') RETURNING id`,
           [seedData.userId, seedData.fieldId, seedData.availabilityId, tomorrow.toISOString(), end.toISOString()]
         );
         cancelledResId = resQ.rows[0].id;
 
         const payQ = await client.query(
-          `INSERT INTO "Payment" (reservation_id, amount, method_id, status, type, processing_started_at, mp_preference_id)
+          `INSERT INTO "Payment" (reservation_id, amount, method_id, status, type, processing_started_at, provider_checkout_id)
            VALUES ($1, 1500, 2, 'PROCESSING', 'deposit', '2020-01-01T10:00:00Z', 'pref_old') RETURNING id`,
           [cancelledResId]
         );
@@ -497,7 +497,7 @@ describe('Race Condition Tests (Phase 3)', () => {
           [seedData.fieldId, tomorrow.toISOString(), end.toISOString()]
         );
 
-        // MUST be exactly 0 or 1 active reservations — never 2
+        // MUST be exactly 0 or 1 active reservations â€” never 2
         expect(activeRes.rows.length).toBeLessThanOrEqual(1);
 
         if (activeRes.rows.length === 1) {

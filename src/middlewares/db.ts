@@ -1,9 +1,9 @@
 import { RequestHandler } from 'express';
 import { pool } from '../infrastructure/db';
 import { createServiceLocator } from '../infrastructure/serviceLocator';
-import { TenantPaymentConfig } from '../domain/models/models';
-import { decryptPaymentConfigRow } from '../repositories/tenantPaymentConfig/paymentConfigEncryption';
-import { ensureFreshMpAccessToken } from '../utils/mpTokenRefresh';
+import { TenantPaymentProviderConfig } from '../domain/models/models';
+import { decryptPaymentConfigRow } from '../repositories/tenantPaymentProviderConfig/paymentConfigEncryption';
+import { ensureFreshAccessToken } from '../utils/providerTokenRefresh';
 
 const TENANT_NAME_REGEX = /^[a-z0-9_]{1,63}$/;
 
@@ -22,16 +22,17 @@ export const openDbConnection: RequestHandler = async (req, res, next) => {
 
         await client.query(`SET search_path TO ${quotePgIdentifier(tenant)}, public`);
 
-        let tenantPaymentConfig: TenantPaymentConfig | null = null;
+        // Only the active gateway matters here — it's the one the booking flow charges through.
+        let tenantPaymentConfig: TenantPaymentProviderConfig | null = null;
         try {
-            const configResult = await client.query('SELECT * FROM "TenantPaymentConfig" LIMIT 1');
+            const configResult = await client.query('SELECT * FROM "TenantPaymentProviderConfig" WHERE is_active LIMIT 1');
             let rawConfig = configResult.rows[0] ?? null;
             if (rawConfig) {
-                rawConfig = await ensureFreshMpAccessToken(client, rawConfig);
+                rawConfig = await ensureFreshAccessToken(client, rawConfig);
             }
             tenantPaymentConfig = rawConfig ? decryptPaymentConfigRow(rawConfig) : null;
         } catch (configErr) {
-            console.warn(`[DB] Could not read TenantPaymentConfig for tenant "${tenant}":`, configErr);
+            console.warn(`[DB] Could not read TenantPaymentProviderConfig for tenant "${tenant}":`, configErr);
         }
 
         res.locals.dbClient = client;

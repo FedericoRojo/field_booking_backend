@@ -43,6 +43,15 @@ export enum PaymentMethodId {
   ONLINE = 2,
 }
 
+/**
+ * Payment gateways the app can talk to. Mirrors the `payment_provider_enum`
+ * database type — adding a gateway means extending both, plus registering an
+ * IPaymentProvider implementation in infrastructure/payment/paymentProviderRegistry.ts.
+ */
+export enum PaymentProviderEnum {
+  MERCADO_PAGO = 'mercadopago',
+}
+
 export interface Role {
   id: number;
   name: RoleEnum;
@@ -169,8 +178,12 @@ export interface Payment {
   external_reference?: string;
   type: PaymentTypeEnum;
   processing_started_at?: string | null;
-  mp_preference_id?: string | null;
-  mp_init_point?: string | null;
+  /** Gateway handling this payment. Null for cash payments. */
+  provider?: PaymentProviderEnum | null;
+  /** Gateway-side id of the checkout (MercadoPago: the preference id). */
+  provider_checkout_id?: string | null;
+  /** URL the client is redirected to in order to pay (MercadoPago: init_point). */
+  provider_checkout_url?: string | null;
 }
 
 export interface PaymentSummary {
@@ -185,20 +198,30 @@ export interface ReservationWithPaymentSummary extends Reservation {
   payment_summary: PaymentSummary;
 }
 
-export interface TenantPaymentConfig {
+/**
+ * Credentials for one payment gateway of one tenant. A tenant may have several
+ * gateways configured, but at most one with `is_active` — that is the one the
+ * booking flow charges through (enforced by ux_payment_provider_single_active).
+ *
+ * The column names are deliberately gateway-neutral: every gateway we integrate
+ * is OAuth2 and fits this shape. Anything genuinely specific goes in `extra`.
+ */
+export interface TenantPaymentProviderConfig {
   id: number;
-  mp_access_token: string;       // Encrypted in DB, decrypted at runtime
-  mp_webhook_secret: string;     // Encrypted in DB, decrypted at runtime
-  // OAuth (Mercado Pago Connect) fields — null for tenants configured manually
-  // with a static access token (those tokens never expire, so no refresh runs).
-  mp_refresh_token: string | null;    // Encrypted in DB, decrypted at runtime. Rotates on every refresh.
-  mp_user_id: string | null;          // MP account ID of the connected seller
-  mp_public_key: string | null;
-  mp_token_expires_at: string | null; // When mp_access_token expires; NULL = static token, never refresh
-  live_mode: boolean | null;          // Whether the connected MP account operates in live (real money) mode
-  frontend_url: string;          // Tenant-specific frontend URL (for back_urls)
-  backend_url: string;           // Backend URL (for notification_url)
-  is_active: boolean;            // Whether online payments are enabled
+  provider: PaymentProviderEnum;
+  access_token: string | null;   // Encrypted in DB, decrypted at runtime
+  webhook_secret: string;        // Encrypted in DB, decrypted at runtime
+  // OAuth fields — null for gateways configured manually with a static access
+  // token (those tokens never expire, so no refresh runs).
+  refresh_token: string | null;  // Encrypted in DB, decrypted at runtime. Rotates on every refresh.
+  account_id: string | null;     // Gateway-side account ID of the connected seller
+  public_key: string | null;
+  token_expires_at: string | null; // When access_token expires; NULL = static token, never refresh
+  live_mode: boolean | null;       // Whether the connected account operates in live (real money) mode
+  frontend_url: string;          // Tenant-specific frontend URL (for return URLs)
+  backend_url: string;           // Backend URL (for the webhook notification URL)
+  is_active: boolean;            // Whether this is the gateway currently taking payments
+  extra: Record<string, unknown>; // Escape hatch for gateway-specific settings
   created_at: string;
   updated_at: string;
 }

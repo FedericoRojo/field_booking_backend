@@ -22,16 +22,16 @@ export function calculateRemainingBalance(finalPrice: number, depositAmount: num
 }
 
 /**
- * Creates a deposit payment record and returns the MercadoPago preference URL.
+ * Creates a deposit payment record and returns the gateway's checkout URL.
  * Returns `undefined` when the reservation is free (finalPrice === 0).
  *
  * Flow:
  * 1. Creates a Payment record in PENDING status.
- * 2. Calls MercadoPago to create a preference → gets { init_point, preference_id }.
- * 3. Transitions the payment to PROCESSING with MP tracking fields.
- * 4. Returns the init_point URL for the frontend redirect.
+ * 2. Asks the gateway for a checkout → gets { checkoutUrl, checkoutId }.
+ * 3. Transitions the payment to PROCESSING with the gateway's tracking fields.
+ * 4. Returns the checkout URL for the frontend redirect.
  *
- * If step 2 fails (MP API error), the payment stays in PENDING — the user can
+ * If step 2 fails (gateway API error), the payment stays in PENDING — the user can
  * retry later via the "Completar Pago" button in the dashboard, which calls retryPayment.
  */
 export async function createDepositPayment(
@@ -62,27 +62,28 @@ export async function createDepositPayment(
     status: PaymentStatusEnum.PENDING,
     external_reference: '',
     type: PaymentTypeEnum.DEPOSIT,
+    provider: paymentService.paymentProvider.provider,
   });
 
-  // Create preference in MercadoPago
-  const preferenceResult = await paymentService.paymentProvider.createPaymentPreference({
+  // Ask the gateway for a checkout
+  const checkout = await paymentService.paymentProvider.createCheckout({
     items: [{
       title: `Deposit for reservation #${reservationId}`,
       unit_price: depositAmount,
       quantity: 1,
     }],
-    external_reference: paymentRecord.id.toString(),
-    payer_email: payerEmail,
+    externalReference: paymentRecord.id.toString(),
+    payerEmail,
   });
 
-  // Transition to PROCESSING — preference was created successfully
+  // Transition to PROCESSING — checkout was created successfully
   await paymentService.paymentRepo.updatePaymentToProcessing(
     paymentRecord.id,
     new Date().toISOString(),
-    preferenceResult.preference_id,
-    preferenceResult.init_point,
+    checkout.checkoutId,
+    checkout.checkoutUrl,
   );
 
-  return preferenceResult.init_point;
+  return checkout.checkoutUrl;
 }
 

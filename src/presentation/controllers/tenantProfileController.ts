@@ -10,13 +10,15 @@ export const getTenantProfile = async (req: Request, res: Response, next: NextFu
   try {
     const services = res.locals.services as ServiceLocator;
 
-    const [profile, businessConfig, paymentConfig] = await Promise.all([
+    // is_active tells the client whether online payments are available at all —
+    // i.e. whether the tenant has any gateway active. Which gateway it is stays private.
+    const [profile, businessConfig, activePaymentConfig] = await Promise.all([
       services.tenantProfileService.getProfile(),
       services.tenantBusinessConfigService.getConfig(),
-      services.tenantPaymentConfigService.getConfig()
+      services.tenantPaymentProviderConfigService.getActiveConfig()
     ]);
 
-    res.json({ profile, businessConfig, is_active: paymentConfig?.is_active ?? false });
+    res.json({ profile, businessConfig, is_active: activePaymentConfig?.is_active ?? false });
   } catch (err) {
     next(err);
   }

@@ -4,7 +4,7 @@ import { PaymentMethodId, ReservationStatusEnum, PaymentStatusEnum, ReservationS
 import { computePaymentSummary } from '../../utils/paymentSummaryUtils';
 import { computeFinalPriceFromBase, PricingRuleLike } from '../../utils/pricingUtils';
 import { createDepositPayment, calculateDepositAmount, calculateRemainingBalance } from '../../utils/depositUtils';
-import { reconcileIfExpired } from '../../utils/reconciliation';
+import { reconcileIfExpired, PROCESSING_TTL_MS } from '../../utils/reconciliation';
 
 /** Domain errors thrown by the service layer that map to HTTP 400. */
 const RESERVATION_DOMAIN_ERRORS = new Set([
@@ -349,9 +349,9 @@ export const createReservation = async (req: Request, res: Response, next: NextF
       source: ReservationSourceEnum.WEB
     });
 
-    const preferenceUrl = await createDepositPayment(created.id, finalPrice, user.email, paymentService, tenantBusinessConfigService);
+    const checkoutUrl = await createDepositPayment(created.id, finalPrice, user.email, paymentService, tenantBusinessConfigService);
 
-    return res.status(201).json({ ...created, preferenceUrl });
+    return res.status(201).json({ ...created, checkoutUrl });
   } catch (err) {
     if (err instanceof Error && RESERVATION_DOMAIN_ERRORS.has(err.message)) {
       return res.status(400).json({ message: err.message });
@@ -698,7 +698,7 @@ export const retryPayment = async (req: Request, res: Response, next: NextFuncti
       );
       if (responseSent) return;
     } else if (depositPayment.status === PaymentStatusEnum.PENDING) {
-      // Payment is in PENDING (or was not handled by processing flow) — generate a new preference and transition to PROCESSING
+      // Payment is in PENDING (or was not handled by processing flow) — generate a new checkout and transition to PROCESSING
       await handlePendingPaymentRetry(
         reservation,
         depositPayment,
@@ -714,8 +714,8 @@ export const retryPayment = async (req: Request, res: Response, next: NextFuncti
 
 /**
  * Helper function to handle payment retry when the payment is in PROCESSING status.
- * If the TTL is still active, returns the existing preference.
- * If the TTL has expired, reconciles with MercadoPago and returns whether a response was sent.
+ * If the TTL is still active, returns the existing checkout.
+ * If the TTL has expired, reconciles with the gateway and returns whether a response was sent.
  */
 async function handleProcessingPaymentRetry(
   depositPayment: any,
@@ -723,16 +723,15 @@ async function handleProcessingPaymentRetry(
   reservationService: any,
   res: Response,
 ): Promise<boolean> {
-  const PROCESSING_TTL_MS = 20 * 60 * 1000;
   const processingAge = Date.now() - new Date(depositPayment.processing_started_at).getTime();
 
   if (processingAge < PROCESSING_TTL_MS) {
-    // TTL still active — return existing preference URL (idempotency)
-    res.json({ preferenceUrl: depositPayment.mp_init_point });
+    // TTL still active — return existing checkout URL (idempotency)
+    res.json({ checkoutUrl: depositPayment.provider_checkout_url });
     return true;
   }
 
-  // TTL expired — reconcile with MercadoPago
+  // TTL expired — reconcile with the gateway
   const reconciled = await reconcileIfExpired(depositPayment, paymentService, reservationService);
 
   if (reconciled.status === PaymentStatusEnum.PAID) {
@@ -746,9 +745,9 @@ async function handleProcessingPaymentRetry(
     return true;
   }
 
-  // If reconciliation extended the TTL (MP pending/in_process), return existing URL
+  // If reconciliation extended the TTL (gateway pending/in_process), return existing URL
   if (reconciled.status === PaymentStatusEnum.PROCESSING) {
-    res.json({ preferenceUrl: reconciled.mp_init_point });
+    res.json({ checkoutUrl: reconciled.provider_checkout_url });
     return true;
   }
 
@@ -757,7 +756,7 @@ async function handleProcessingPaymentRetry(
 
 /**
  * Helper function to handle payment retry when the payment is in PENDING status.
- * Generates a new MercadoPago payment preference and transitions the payment to PROCESSING.
+ * Generates a new gateway checkout and transitions the payment to PROCESSING.
  */
 async function handlePendingPaymentRetry(
   reservation: any,
@@ -766,32 +765,32 @@ async function handlePendingPaymentRetry(
   paymentService: any,
   res: Response,
 ): Promise<void> {
-  const preferenceResult = await paymentService.paymentProvider.createPaymentPreference({
+  const checkout = await paymentService.paymentProvider.createCheckout({
     items: [{
       title: `Deposit for reservation #${reservation.id}`,
       unit_price: Number(depositPayment.amount),
       quantity: 1,
     }],
-    external_reference: depositPayment.id.toString(),
-    payer_email: user.email,
+    externalReference: depositPayment.id.toString(),
+    payerEmail: user.email,
   });
 
   // Atomic transition: only succeeds if the payment is still PENDING.
-  // Prevents double preference creation when two retryPayment() calls race.
+  // Prevents double checkout creation when two retryPayment() calls race.
   const claimed = await paymentService.paymentRepo.claimPendingPaymentForProcessing(
     depositPayment.id,
     new Date().toISOString(),
-    preferenceResult.preference_id,
-    preferenceResult.init_point,
+    checkout.checkoutId,
+    checkout.checkoutUrl,
   );
 
   if (!claimed) {
-    // Another concurrent call already claimed this payment — return the preference URL
-    // from the winner (re-read the payment to get its init_point).
+    // Another concurrent call already claimed this payment — return the checkout URL
+    // from the winner (re-read the payment to get its checkout URL).
     const currentPayment = await paymentService.paymentRepo.getPaymentById(depositPayment.id);
-    res.json({ preferenceUrl: currentPayment?.mp_init_point || preferenceResult.init_point });
+    res.json({ checkoutUrl: currentPayment?.provider_checkout_url || checkout.checkoutUrl });
     return;
   }
 
-  res.json({ preferenceUrl: preferenceResult.init_point });
+  res.json({ checkoutUrl: checkout.checkoutUrl });
 }

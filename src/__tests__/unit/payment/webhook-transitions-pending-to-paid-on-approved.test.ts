@@ -1,5 +1,14 @@
 import { handlePaymentStatusChange } from '../../../presentation/controllers/paymentController';
 import { PaymentStatusEnum, ReservationStatusEnum, PaymentMethodId, PaymentTypeEnum } from '../../../domain/models/models';
+import { ProviderPaymentStatusEnum } from '../../../domain/payment/IPaymentProvider';
+
+// Normalized status object as delivered by any payment provider.
+const providerStatus = (status: ProviderPaymentStatusEnum) => ({
+  status,
+  rawStatus: status.toLowerCase(),
+  externalReference: 'tenant:1',
+  id: 'gw_123',
+});
 
 describe('Webhook payment status transitions', () => {
   let paymentServiceMock: any;
@@ -34,14 +43,14 @@ describe('Webhook payment status transitions', () => {
     };
 
     reservationServiceMock.getById.mockResolvedValue(reservation);
-    // Atomic transition succeeds — this process wins the race
+    // Atomic transition succeeds â€” this process wins the race
     reservationServiceMock.confirmIfPending.mockResolvedValue({
       ...reservation,
       status: ReservationStatusEnum.CONFIRMED,
     });
 
     await handlePaymentStatusChange(
-      { status: 'approved' },
+      providerStatus(ProviderPaymentStatusEnum.APPROVED),
       paymentRecord,
       paymentServiceMock,
       reservationServiceMock
@@ -83,11 +92,11 @@ describe('Webhook payment status transitions', () => {
     };
 
     reservationServiceMock.getById.mockResolvedValue(reservation);
-    // Atomic transition fails — another process already confirmed
+    // Atomic transition fails â€” another process already confirmed
     reservationServiceMock.confirmIfPending.mockResolvedValue(null);
 
     await handlePaymentStatusChange(
-      { status: 'approved' },
+      providerStatus(ProviderPaymentStatusEnum.APPROVED),
       paymentRecord,
       paymentServiceMock,
       reservationServiceMock
@@ -117,7 +126,7 @@ describe('Webhook payment status transitions', () => {
     reservationServiceMock.getById.mockResolvedValue(reservation);
 
     await handlePaymentStatusChange(
-      { status: 'approved' },
+      providerStatus(ProviderPaymentStatusEnum.APPROVED),
       paymentRecord,
       paymentServiceMock,
       reservationServiceMock
@@ -132,7 +141,7 @@ describe('Webhook payment status transitions', () => {
     const paymentRecord = { id: 1, reservation_id: 10 };
 
     await handlePaymentStatusChange(
-      { status: 'rejected' },
+      providerStatus(ProviderPaymentStatusEnum.REJECTED),
       paymentRecord,
       paymentServiceMock,
       reservationServiceMock
@@ -149,7 +158,7 @@ describe('Webhook payment status transitions', () => {
     const paymentRecord = { id: 1, reservation_id: 10 };
 
     await handlePaymentStatusChange(
-      { status: 'cancelled' },
+      providerStatus(ProviderPaymentStatusEnum.CANCELLED),
       paymentRecord,
       paymentServiceMock,
       reservationServiceMock

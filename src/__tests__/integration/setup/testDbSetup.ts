@@ -79,9 +79,9 @@ export async function setupTestDb() {
     await client.query(
       `INSERT INTO "TenantBusinessConfig" (min_booking_anticipation_minutes, max_booking_anticipation_days, min_cancellation_hours, deposit_percentage) VALUES (60, 30, 24, 30)`
     );
-    // Para TenantPaymentConfig, MP debe estar activo y encriptado
+    // La pasarela (MercadoPago) debe estar activa y con credenciales encriptadas
     await client.query(
-      `INSERT INTO "TenantPaymentConfig" (mp_access_token, mp_webhook_secret, is_active) VALUES ($1, $2, true)`,
+      `INSERT INTO "TenantPaymentProviderConfig" (provider, access_token, webhook_secret, is_active) VALUES ('mercadopago', $1, $2, true)`,
       [encrypt('test_token'), encrypt('test_secret')]
     );
 

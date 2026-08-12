@@ -89,7 +89,7 @@ describe('Payment State Machine Regression Guards', () => {
 
         // Payment in PROCESSING with EXPIRED TTL (so reconcileIfExpired actually queries MP)
         const payQ = await client.query(
-          `INSERT INTO "Payment" (reservation_id, amount, method_id, status, type, processing_started_at, mp_preference_id, external_reference)
+          `INSERT INTO "Payment" (reservation_id, amount, method_id, status, type, processing_started_at, provider_checkout_id, external_reference)
            VALUES ($1, 1500, 2, 'PROCESSING', 'deposit', '2020-01-01T10:00:00Z', 'pref_456', '') RETURNING *`,
           [resId]
         );

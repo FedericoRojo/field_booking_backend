@@ -11,8 +11,8 @@ export class PaymentRepositorySQL implements IPaymentRepository {
 
   async createPayment(payment: Omit<Payment, 'id'>): Promise<Payment> {
     const query = `
-      INSERT INTO "Payment" (reservation_id, amount, paid_at, method_id, status, external_reference, type)
-      VALUES ($1, $2, $3, $4, $5, $6, $7)
+      INSERT INTO "Payment" (reservation_id, amount, paid_at, method_id, status, external_reference, type, provider)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
       RETURNING *;
     `;
     const values = [
@@ -22,7 +22,8 @@ export class PaymentRepositorySQL implements IPaymentRepository {
       payment.method_id,
       payment.status,
       payment.external_reference || null,
-      payment.type
+      payment.type,
+      payment.provider || null
     ];
     console.log("INSERTING PAYMENT VALUES: ", values);
 
@@ -54,43 +55,43 @@ export class PaymentRepositorySQL implements IPaymentRepository {
   async updatePaymentToProcessing(
     id: number,
     processingStartedAt: string,
-    mpPreferenceId: string,
-    mpInitPoint: string,
+    checkoutId: string,
+    checkoutUrl: string,
   ): Promise<Payment | null> {
     const query = `
       UPDATE "Payment"
       SET status = 'PROCESSING',
           processing_started_at = $2,
-          mp_preference_id = $3,
-          mp_init_point = $4
+          provider_checkout_id = $3,
+          provider_checkout_url = $4
       WHERE id = $1
       RETURNING *
     `;
-    const result = await this.dbClient.query(query, [id, processingStartedAt, mpPreferenceId, mpInitPoint]);
+    const result = await this.dbClient.query(query, [id, processingStartedAt, checkoutId, checkoutUrl]);
     return result.rows[0] || null;
   }
 
   /**
    * Atomically transitions a payment from PENDING → PROCESSING.
    * Returns null if the payment is no longer in PENDING status (another caller won the race).
-   * This prevents double preference creation in concurrent retryPayment() calls.
+   * This prevents double checkout creation in concurrent retryPayment() calls.
    */
   async claimPendingPaymentForProcessing(
     id: number,
     processingStartedAt: string,
-    mpPreferenceId: string,
-    mpInitPoint: string,
+    checkoutId: string,
+    checkoutUrl: string,
   ): Promise<Payment | null> {
     const query = `
       UPDATE "Payment"
       SET status = 'PROCESSING',
           processing_started_at = $2,
-          mp_preference_id = $3,
-          mp_init_point = $4
+          provider_checkout_id = $3,
+          provider_checkout_url = $4
       WHERE id = $1 AND status = 'PENDING'
       RETURNING *
     `;
-    const result = await this.dbClient.query(query, [id, processingStartedAt, mpPreferenceId, mpInitPoint]);
+    const result = await this.dbClient.query(query, [id, processingStartedAt, checkoutId, checkoutUrl]);
     return result.rows[0] || null;
   }
 

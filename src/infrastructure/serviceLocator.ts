@@ -21,11 +21,11 @@ import { PricingRuleRepositorySQL } from "../repositories/pricingRule/PricingRul
 import { pricingRuleServiceFactory } from "../repositories/pricingRule/pricingRuleServiceFactory";
 import { PaymentService, paymentServiceFactory } from "../repositories/payment/paymentServiceFactory";
 import { PaymentRepositorySQL } from "../repositories/payment/PaymentRepositorySQL";
-import { MercadoPagoProvider } from "./payment/MercadoPagoProvider";
-import { ITenantPaymentConfigRepository } from "../domain/tenantPaymentConfig/ITenantPaymentConfigRepository";
-import { TenantPaymentConfigRepositorySQL } from "../repositories/tenantPaymentConfig/TenantPaymentConfigRepositorySQL";
-import { tenantPaymentConfigServiceFactory } from "../repositories/tenantPaymentConfig/tenantPaymentConfigServiceFactory";
-import { TenantPaymentConfig } from "../domain/models/models";
+import { createPaymentProvider } from "./payment/paymentProviderRegistry";
+import { ITenantPaymentProviderConfigRepository } from "../domain/tenantPaymentProviderConfig/ITenantPaymentProviderConfigRepository";
+import { TenantPaymentProviderConfigRepositorySQL } from "../repositories/tenantPaymentProviderConfig/TenantPaymentProviderConfigRepositorySQL";
+import { tenantPaymentProviderConfigServiceFactory } from "../repositories/tenantPaymentProviderConfig/tenantPaymentProviderConfigServiceFactory";
+import { TenantPaymentProviderConfig } from "../domain/models/models";
 import { IMetricsRepository } from "../domain/metrics/IMetricsRepository";
 import { MetricsRepositorySQL } from "../repositories/metrics/MetricsRepositorySQL";
 import { metricsServiceFactory } from "../repositories/metrics/metricsServiceFactory";
@@ -45,7 +45,7 @@ export type ServiceLocator = {
     reservationService: IReservationRepository
     pricingRuleService: IPricingRuleRepository
     paymentService: PaymentService
-    tenantPaymentConfigService: ITenantPaymentConfigRepository
+    tenantPaymentProviderConfigService: ITenantPaymentProviderConfigRepository
     tenantProfileService: ITenantProfileRepository
     tenantBusinessConfigService: ITenantBusinessConfigRepository
     metricsService: IMetricsRepository
@@ -54,7 +54,7 @@ export type ServiceLocator = {
 export function createServiceLocator(
   dbClient: any,
   kind: 'pg' | 'mongo',
-  tenantPaymentConfig: TenantPaymentConfig | null,
+  tenantPaymentConfig: TenantPaymentProviderConfig | null,
   tenant: string,
 ): ServiceLocator {
   if (kind === 'pg') {
@@ -66,20 +66,13 @@ export function createServiceLocator(
     const reservationRepo = new ReservationRepositorySQL(dbClient);
     const pricingRuleRepo = new PricingRuleRepositorySQL(dbClient);
     const paymentRepo = new PaymentRepositorySQL(dbClient);
-    const tenantPaymentConfigRepo = new TenantPaymentConfigRepositorySQL(dbClient);
+    const tenantPaymentProviderConfigRepo = new TenantPaymentProviderConfigRepositorySQL(dbClient);
     const tenantProfileRepo = new TenantProfileRepositorySQL(dbClient);
     const tenantBusinessConfigRepo = new TenantBusinessConfigRepositorySQL(dbClient);
     const metricsRepo = new MetricsRepositorySQL(dbClient);
 
-    // Create MercadoPago provider only if the tenant has payment config
-    const paymentProvider = tenantPaymentConfig && tenantPaymentConfig.is_active
-      ? new MercadoPagoProvider({
-          accessToken: tenantPaymentConfig.mp_access_token,
-          frontendUrl: tenantPaymentConfig.frontend_url,
-          backendUrl: tenantPaymentConfig.backend_url,
-          tenant,
-        })
-      : null;
+    // Build the client for whichever gateway the tenant has active (null if none).
+    const paymentProvider = createPaymentProvider(tenantPaymentConfig, tenant);
 
     return {
       userService: userServiceFactory(userRepo),
@@ -90,7 +83,7 @@ export function createServiceLocator(
       reservationService: reservationServiceFactory(reservationRepo),
       pricingRuleService: pricingRuleServiceFactory(pricingRuleRepo),
       paymentService: paymentServiceFactory(paymentRepo, paymentProvider as any),
-      tenantPaymentConfigService: tenantPaymentConfigServiceFactory(tenantPaymentConfigRepo),
+      tenantPaymentProviderConfigService: tenantPaymentProviderConfigServiceFactory(tenantPaymentProviderConfigRepo),
       tenantProfileService: tenantProfileServiceFactory(tenantProfileRepo),
       tenantBusinessConfigService: tenantBusinessConfigServiceFactory(tenantBusinessConfigRepo),
       metricsService: metricsServiceFactory(metricsRepo),

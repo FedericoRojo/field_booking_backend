@@ -2,18 +2,24 @@
  * Lazy reconciliation for PROCESSING payments whose TTL has expired.
  *
  * When a payment is in PROCESSING state and its TTL has expired (20 minutes),
- * this module queries MercadoPago to determine the real payment status and
- * synchronizes the local state accordingly.
+ * this module queries the payment gateway to determine the real payment status
+ * and synchronizes the local state accordingly.
  *
  * This replaces the need for a background cron job — reconciliation happens
  * on-demand when the user queries their reservation/payment status.
+ *
+ * See docs/payment-state-machine.md for the full state machine.
  */
 
 import { Payment, PaymentStatusEnum, ReservationStatusEnum, PaymentMethodId, PaymentTypeEnum } from '../domain/models/models';
+import { ProviderPaymentStatus, ProviderPaymentStatusEnum } from '../domain/payment/IPaymentProvider';
 import { PaymentService } from '../repositories/payment/paymentServiceFactory';
 
-/** TTL for PROCESSING state: 20 minutes. */
-const PROCESSING_TTL_MS = 20 * 60 * 1000;
+/**
+ * TTL for PROCESSING state: 20 minutes. Shared with retryPayment
+ * (reservationController) so both agree on when a checkout is stale.
+ */
+export const PROCESSING_TTL_MS = 20 * 60 * 1000;
 
 /**
  * Checks if a PROCESSING payment's TTL has expired.
@@ -96,70 +102,69 @@ async function handleApprovedPayment(
 }
 
 /**
- * Extends the processing TTL for a payment that is still pending or in process in MercadoPago.
+ * Extends the processing TTL for a payment that is still pending or in process at the gateway.
  */
 async function handlePendingPayment(
   payment: Payment,
   paymentService: PaymentService,
-  mpStatus: string,
+  providerStatus: string,
 ): Promise<Payment> {
-  console.log(`[Reconciliation] Payment ${payment.id} still ${mpStatus} in MP. Extending TTL.`);
+  console.log(`[Reconciliation] Payment ${payment.id} still ${providerStatus} at the gateway. Extending TTL.`);
   const updated = await paymentService.paymentRepo.updatePaymentToProcessing(
     payment.id,
     new Date().toISOString(),
-    payment.mp_preference_id || '',
-    payment.mp_init_point || '',
+    payment.provider_checkout_id || '',
+    payment.provider_checkout_url || '',
   );
   return updated || payment;
 }
 
 /**
- * Synchronizes the local payment and reservation status based on the MercadoPago payment status.
+ * Synchronizes the local payment and reservation status based on the gateway's payment status.
  */
-async function synchronizeWithMPStatus(
+async function synchronizeWithProviderStatus(
   payment: Payment,
-  mpPayment: { status: string },
+  providerPayment: ProviderPaymentStatus,
   paymentService: PaymentService,
   reservationService: any,
 ): Promise<Payment> {
-  console.log(`[Reconciliation] Found MP payment for ${payment.id}: status="${mpPayment.status}"`);
+  console.log(`[Reconciliation] Found gateway payment for ${payment.id}: status="${providerPayment.rawStatus}"`);
 
-  switch (mpPayment.status) {
-    case 'approved':
+  switch (providerPayment.status) {
+    case ProviderPaymentStatusEnum.APPROVED:
       return handleApprovedPayment(payment, paymentService, reservationService);
 
-    case 'rejected':
-      console.log(`[Reconciliation] Payment ${payment.id} → FAILED (MP rejected)`);
-      return cancelPaymentAndReservation(payment, paymentService, reservationService, 'MP_REJECTED');
+    case ProviderPaymentStatusEnum.REJECTED:
+      console.log(`[Reconciliation] Payment ${payment.id} → CANCELLED (gateway rejected)`);
+      return cancelPaymentAndReservation(payment, paymentService, reservationService, 'PROVIDER_REJECTED');
 
-    case 'cancelled':
-      console.log(`[Reconciliation] Payment ${payment.id} → CANCELLED (MP cancelled)`);
-      return cancelPaymentAndReservation(payment, paymentService, reservationService, 'MP_CANCELLED');
+    case ProviderPaymentStatusEnum.CANCELLED:
+      console.log(`[Reconciliation] Payment ${payment.id} → CANCELLED (gateway cancelled)`);
+      return cancelPaymentAndReservation(payment, paymentService, reservationService, 'PROVIDER_CANCELLED');
 
-    case 'pending':
-    case 'in_process':
-      return handlePendingPayment(payment, paymentService, mpPayment.status);
+    case ProviderPaymentStatusEnum.PENDING:
+    case ProviderPaymentStatusEnum.IN_PROCESS:
+      return handlePendingPayment(payment, paymentService, providerPayment.rawStatus);
 
     default:
-      console.warn(`[Reconciliation] Unknown MP status "${mpPayment.status}" for payment ${payment.id}. Cancelling.`);
+      console.warn(`[Reconciliation] Unhandled gateway status "${providerPayment.rawStatus}" for payment ${payment.id}. Cancelling.`);
       return cancelPaymentAndReservation(
         payment,
         paymentService,
         reservationService,
-        `UNKNOWN_MP_STATUS_${mpPayment.status}`,
+        `UNKNOWN_PROVIDER_STATUS_${providerPayment.rawStatus}`,
       );
   }
 }
 
 /**
- * If a payment is in PROCESSING with an expired TTL, queries MercadoPago
+ * If a payment is in PROCESSING with an expired TTL, queries the payment gateway
  * to determine the real status and synchronizes accordingly.
  *
- * - No payment in MP → cancel payment + reservation (user abandoned checkout)
- * - Payment in MP with approved → mark PAID + confirm reservation
- * - Payment in MP with rejected → mark FAILED + cancel reservation
- * - Payment in MP with cancelled → mark CANCELLED + cancel reservation
- * - Payment in MP with pending/in_process → extend processing_started_at (real offline payment in MP)
+ * - No payment at the gateway → cancel payment + reservation (user abandoned checkout)
+ * - APPROVED → mark PAID + confirm reservation
+ * - REJECTED / CANCELLED → mark CANCELLED + cancel reservation
+ * - PENDING / IN_PROCESS → extend processing_started_at (real offline payment pending)
  *
  * Returns the (possibly updated) payment.
  */
@@ -182,19 +187,19 @@ export async function reconcileIfExpired(
   }
 
   try {
-    const mpPayment = await paymentService.paymentProvider.findPaymentByExternalReference(
+    const providerPayment = await paymentService.paymentProvider.findPaymentByExternalReference(
       payment.id.toString(),
     );
 
-    if (!mpPayment) {
-      console.log(`[Reconciliation] No MP payment found for payment ${payment.id}. Cancelling.`);
-      return cancelPaymentAndReservation(payment, paymentService, reservationService, 'PROCESSING_TTL_EXPIRED_NO_MP_PAYMENT');
+    if (!providerPayment) {
+      console.log(`[Reconciliation] No gateway payment found for payment ${payment.id}. Cancelling.`);
+      return cancelPaymentAndReservation(payment, paymentService, reservationService, 'PROCESSING_TTL_EXPIRED_NO_PROVIDER_PAYMENT');
     }
 
-    return await synchronizeWithMPStatus(payment, mpPayment, paymentService, reservationService);
+    return await synchronizeWithProviderStatus(payment, providerPayment, paymentService, reservationService);
   } catch (error) {
-    // If we can't reach MP, don't cancel — leave as PROCESSING for next attempt
-    console.error(`[Reconciliation] Error querying MP for payment ${payment.id}:`, error);
+    // If we can't reach the gateway, don't cancel — leave as PROCESSING for next attempt
+    console.error(`[Reconciliation] Error querying the gateway for payment ${payment.id}:`, error);
     return payment;
   }
 }

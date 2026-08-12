@@ -2,7 +2,7 @@ import { MercadoPagoConfig, OAuth } from 'mercadopago';
 
 // Platform-level MercadoPago application credentials (one MP app for the whole
 // platform, registered once in MP Developers). The per-tenant tokens obtained
-// through this module are stored in each tenant's TenantPaymentConfig.
+// through this module are stored in each tenant's TenantPaymentProviderConfig.
 function getOAuthEnv() {
   const clientId = process.env.MP_CLIENT_ID;
   const clientSecret = process.env.MP_CLIENT_SECRET;

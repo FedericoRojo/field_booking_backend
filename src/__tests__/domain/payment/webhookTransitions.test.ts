@@ -1,5 +1,14 @@
 import { handlePaymentStatusChange } from '../../../presentation/controllers/paymentController';
 import { PaymentStatusEnum, ReservationStatusEnum, PaymentTypeEnum, PaymentMethodId } from '../../../domain/models/models';
+import { ProviderPaymentStatusEnum } from '../../../domain/payment/IPaymentProvider';
+
+// Builds the normalized status the webhook handler receives from the provider.
+const providerStatus = (status: ProviderPaymentStatusEnum, id = 'gw_123') => ({
+  status,
+  rawStatus: status.toLowerCase(),
+  externalReference: 'tenant:1',
+  id,
+});
 
 describe('handlePaymentStatusChange (Webhook Transitions)', () => {
   let mockPaymentService: any;
@@ -42,7 +51,7 @@ describe('handlePaymentStatusChange (Webhook Transitions)', () => {
       mockReservationService.getById.mockResolvedValue(reservation);
       mockReservationService.confirmIfPending.mockResolvedValue(true);
 
-      await handlePaymentStatusChange({ status: 'approved' }, paymentRecord, mockPaymentService, mockReservationService);
+      await handlePaymentStatusChange(providerStatus(ProviderPaymentStatusEnum.APPROVED), paymentRecord, mockPaymentService, mockReservationService);
 
       expect(mockPaymentService.paymentRepo.updatePaymentStatus).toHaveBeenCalledWith(
         1, PaymentStatusEnum.PAID, expect.any(String)
@@ -74,7 +83,7 @@ describe('handlePaymentStatusChange (Webhook Transitions)', () => {
       // Simular slot libre
       mockReservationService.getBookedIntervalsByFieldAndRange.mockResolvedValue([]);
 
-      await handlePaymentStatusChange({ status: 'approved' }, paymentRecord, mockPaymentService, mockReservationService);
+      await handlePaymentStatusChange(providerStatus(ProviderPaymentStatusEnum.APPROVED), paymentRecord, mockPaymentService, mockReservationService);
 
       expect(mockReservationService.getBookedIntervalsByFieldAndRange).toHaveBeenCalledWith(5, reservation.start_datetime, reservation.end_datetime);
       expect(mockReservationService.update).toHaveBeenCalledWith(10, expect.objectContaining({
@@ -104,7 +113,7 @@ describe('handlePaymentStatusChange (Webhook Transitions)', () => {
       // Simular slot ocupado
       mockReservationService.getBookedIntervalsByFieldAndRange.mockResolvedValue([{ id: 99 }]);
 
-      await handlePaymentStatusChange({ id: 'mp_123', status: 'approved' }, paymentRecord, mockPaymentService, mockReservationService);
+      await handlePaymentStatusChange(providerStatus(ProviderPaymentStatusEnum.APPROVED, 'mp_123'), paymentRecord, mockPaymentService, mockReservationService);
 
       expect(mockReservationService.update).not.toHaveBeenCalled();
       expect(mockPaymentService.paymentRepo.createPayment).not.toHaveBeenCalled();
@@ -119,7 +128,7 @@ describe('handlePaymentStatusChange (Webhook Transitions)', () => {
       
       mockReservationService.getById.mockResolvedValue(reservation);
 
-      await handlePaymentStatusChange({ status: 'rejected' }, paymentRecord, mockPaymentService, mockReservationService);
+      await handlePaymentStatusChange(providerStatus(ProviderPaymentStatusEnum.REJECTED), paymentRecord, mockPaymentService, mockReservationService);
 
       expect(mockPaymentService.paymentRepo.updatePaymentStatus).toHaveBeenCalledWith(1, PaymentStatusEnum.FAILED);
       expect(mockReservationService.update).toHaveBeenCalledWith(10, expect.objectContaining({
@@ -136,7 +145,7 @@ describe('handlePaymentStatusChange (Webhook Transitions)', () => {
       
       mockReservationService.getById.mockResolvedValue(reservation);
 
-      await handlePaymentStatusChange({ status: 'cancelled' }, paymentRecord, mockPaymentService, mockReservationService);
+      await handlePaymentStatusChange(providerStatus(ProviderPaymentStatusEnum.CANCELLED), paymentRecord, mockPaymentService, mockReservationService);
 
       expect(mockPaymentService.paymentRepo.updatePaymentStatus).toHaveBeenCalledWith(1, PaymentStatusEnum.CANCELLED);
       expect(mockReservationService.update).toHaveBeenCalledWith(10, expect.objectContaining({
@@ -148,9 +157,9 @@ describe('handlePaymentStatusChange (Webhook Transitions)', () => {
 
   describe('(*, pending/in_process)', () => {
     it('should maintain PROCESSING status and extend TTL without affecting reservation', async () => {
-      const paymentRecord = { id: 1, mp_preference_id: 'pref_1', mp_init_point: 'url' };
+      const paymentRecord = { id: 1, provider_checkout_id: 'pref_1', provider_checkout_url: 'url' };
 
-      await handlePaymentStatusChange({ status: 'in_process' }, paymentRecord, mockPaymentService, mockReservationService);
+      await handlePaymentStatusChange(providerStatus(ProviderPaymentStatusEnum.IN_PROCESS), paymentRecord, mockPaymentService, mockReservationService);
 
       expect(mockPaymentService.paymentRepo.updatePaymentToProcessing).toHaveBeenCalledWith(
         1, expect.any(String), 'pref_1', 'url'
