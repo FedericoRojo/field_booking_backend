@@ -41,6 +41,13 @@ interface UpdateTenantBusinessConfigDTO {
 const isOptionalText = (value: unknown): value is string | null =>
   value === null || typeof value === 'string';
 
+/** Normaliza un campo opcional: null y texto en blanco se guardan como null. */
+const emptyToNull = (value: string | null): string | null => {
+  if (value === null) return null;
+  const trimmed = value.trim();
+  return trimmed === '' ? null : trimmed;
+};
+
 /** Entero mayor o igual a un mínimo. */
 const isIntAtLeast = (value: unknown, min: number): value is number =>
   typeof value === 'number' && Number.isInteger(value) && value >= min;
@@ -68,11 +75,13 @@ export const updateTenantProfile = async (
       return res.status(400).json({ message: 'El teléfono debe ser texto o estar vacío.' });
     }
 
+    // updateProfile (y no upsertProfile) porque acá los valores son explícitos:
+    // mandar null — o texto vacío — borra el campo.
     const services = res.locals.services as ServiceLocator;
-    const updated = await services.tenantProfileService.upsertProfile({
+    const updated = await services.tenantProfileService.updateProfile({
       name: name.trim(),
-      address: address === null ? null : address.trim(),
-      phone: phone === null ? null : phone.trim(),
+      address: emptyToNull(address),
+      phone: emptyToNull(phone),
     });
 
     return res.json(updated);

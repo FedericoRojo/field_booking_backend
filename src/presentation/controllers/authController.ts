@@ -332,7 +332,8 @@ export const handleGoogleCallback = async (req: Request, res: Response, next: Ne
 
         // 5. Run passport.authenticate('google') programmatically
         await new Promise<void>((resolve, reject) => {
-            passport.authenticate('google', { session: false, failureRedirect: `${fallbackFrontendUrl}/login?error=google_auth_failed` },
+            passport.authenticate('google', 
+                { session: false, failureRedirect: `${fallbackFrontendUrl}/login?error=google_auth_failed` },
                 (err: any, user: any) => {
                     if (err) return reject(err);
                     if (!user) {

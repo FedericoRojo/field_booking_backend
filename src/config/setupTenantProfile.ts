@@ -19,6 +19,12 @@ const maxAnticipationDays       = args[8] ? Number(args[8]) : 30;
 const minCancellationHours      = args[9] ? Number(args[9]) : 24;
 const depositPercentage         = args[10] ? Number(args[10]) : undefined;
 
+if (depositPercentage !== undefined
+  && (!Number.isFinite(depositPercentage) || depositPercentage < 0 || depositPercentage > 100)) {
+  console.error(`Porcentaje de seña inválido: "${args[10]}". Debe ser un número entre 0 y 100.`);
+  process.exit(1);
+}
+
 if (!tenant || !name) {
   console.error('Uso incorrecto del script.');
   console.error(
@@ -50,6 +56,19 @@ async function main() {
 
     const profileRepo = new TenantProfileRepositorySQL(client);
     const businessConfigRepo = new TenantBusinessConfigRepositorySQL(client);
+
+    // deposit_percentage es NOT NULL sin default: en el alta hay que pasarlo sí o sí.
+    // En corridas posteriores se puede omitir y se conserva el valor guardado.
+    const existingBusinessConfig = await businessConfigRepo.getConfig();
+    if (!existingBusinessConfig && depositPercentage === undefined) {
+      console.error('Falta el porcentaje de seña (argumento 11), que es obligatorio al dar de alta el tenant.');
+      console.error(
+        'Ejemplo: npx ts-node src/config/setupTenantProfile.ts ' +
+        `${tenant} "${name}" "" "" "" "America/Argentina/Buenos_Aires" "https://mi-dominio.com" 60 30 24 50`,
+      );
+      process.exitCode = 1;
+      return;
+    }
 
     const profile = await profileRepo.upsertProfile({
       name,

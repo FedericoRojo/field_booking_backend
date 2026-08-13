@@ -156,8 +156,12 @@ CREATE TABLE "TenantPaymentProviderConfig" (
 CREATE UNIQUE INDEX ux_payment_provider_single_active
   ON "TenantPaymentProviderConfig" (is_active) WHERE is_active;
 
+-- Singleton: exactamente una fila por tenant. El id fijo es lo que hace que el
+-- "ON CONFLICT (id) DO UPDATE" de TenantProfileRepositorySQL realmente actualice
+-- en lugar de insertar una fila nueva en cada guardado.
 CREATE TABLE "TenantProfile" (
-  id          SERIAL PRIMARY KEY,
+  id          INTEGER PRIMARY KEY DEFAULT 1
+              CONSTRAINT chk_tenant_profile_singleton CHECK (id = 1),
   name        VARCHAR(100) NOT NULL,
   logo_url    TEXT,
   address     VARCHAR(255),
@@ -168,8 +172,10 @@ CREATE TABLE "TenantProfile" (
   updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- Singleton, igual que "TenantProfile".
 CREATE TABLE "TenantBusinessConfig" (
-  id                               SERIAL PRIMARY KEY,
+  id                               INTEGER PRIMARY KEY DEFAULT 1
+                                   CONSTRAINT chk_tenant_business_config_singleton CHECK (id = 1),
   min_booking_anticipation_minutes INTEGER NOT NULL DEFAULT 60,
   max_booking_anticipation_days    INTEGER NOT NULL DEFAULT 30,
   min_cancellation_hours           INTEGER NOT NULL DEFAULT 24,
