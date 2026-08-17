@@ -25,13 +25,13 @@ export interface MercadoPagoProviderConfig {
  */
 function toProviderPaymentStatus(mpStatus: string | undefined): ProviderPaymentStatusEnum {
   switch (mpStatus) {
-    case 'approved':   return ProviderPaymentStatusEnum.APPROVED;
-    case 'pending':    return ProviderPaymentStatusEnum.PENDING;
+    case 'approved': return ProviderPaymentStatusEnum.APPROVED;
+    case 'pending': return ProviderPaymentStatusEnum.PENDING;
     case 'in_process': return ProviderPaymentStatusEnum.IN_PROCESS;
-    case 'rejected':   return ProviderPaymentStatusEnum.REJECTED;
-    case 'cancelled':  return ProviderPaymentStatusEnum.CANCELLED;
-    case 'refunded':   return ProviderPaymentStatusEnum.REFUNDED;
-    default:           return ProviderPaymentStatusEnum.UNKNOWN;
+    case 'rejected': return ProviderPaymentStatusEnum.REJECTED;
+    case 'cancelled': return ProviderPaymentStatusEnum.CANCELLED;
+    case 'refunded': return ProviderPaymentStatusEnum.REFUNDED;
+    default: return ProviderPaymentStatusEnum.UNKNOWN;
   }
 }
 
@@ -65,7 +65,7 @@ export class MercadoPagoProvider implements IPaymentProvider {
           id: `${data.externalReference}-${index}`,
           title: item.title,
           quantity: item.quantity,
-          unit_price: 10,
+          unit_price: item.unit_price,
           currency_id: 'ARS',
         })),
         external_reference: tenantExternalReference,
