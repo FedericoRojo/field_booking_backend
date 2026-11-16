@@ -65,7 +65,10 @@ export class MercadoPagoProvider implements IPaymentProvider {
           id: `${data.externalReference}-${index}`,
           title: item.title,
           quantity: item.quantity,
-          unit_price: item.unit_price,
+          // TODO(TEMPORAL - REVERTIR ANTES DE ONBOARDING): se cobra $10 fijo para poder
+          // probar el flujo completo con una cuenta real sin pagar la seña real.
+          // El monto real sigue guardándose en Payment.amount. Volver a `item.unit_price`.
+          unit_price: 10,
           currency_id: 'ARS',
         })),
         external_reference: tenantExternalReference,
