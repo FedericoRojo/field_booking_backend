@@ -1,131 +1,131 @@
-# Field Booking — Backend API
+# Field Booking — API Backend
 
-A multi-tenant booking platform for sports complexes (5-a-side football, padel, etc.). Players book a time slot on the web and pay a deposit online. The complex owner manages fields, schedules, prices and payments from an admin panel.
+Plataforma multi-tenant de reservas para complejos deportivos (fútbol 5, pádel, etc.). Los jugadores reservan un turno desde la web y pagan una seña online. El dueño del complejo administra canchas, horarios, precios y pagos desde un panel de administración.
 
-This repository is the **REST API**. The web client lives in [field_booking_frontend](https://github.com/FedericoRojo/field_booking_frontend).
+Este repositorio es la **API REST**. El cliente web está en [field_booking_frontend](https://github.com/FedericoRojo/field_booking_frontend).
 
-> **Status:** MVP in production, being refined before onboarding the first paying client.
+> **Estado:** MVP en producción, en etapa de ajustes antes de sumar al primer cliente pago.
 
 ## Demo
 
-End-to-end booking: slot availability, deposit payment through MercadoPago, and confirmation via webhook
+Reserva de punta a punta: disponibilidad de turnos, pago de la seña con MercadoPago y confirmación por webhook
 
 https://github.com/user-attachments/assets/40533a6c-3d42-4a42-a39c-72d62f3a1c67
 
-The admin panel demo is in the [frontend README](https://github.com/FedericoRojo/field_booking_frontend#demo).
+La demo del panel de administración está en el [README del frontend](https://github.com/FedericoRojo/field_booking_frontend#demo).
 
 ---
 
-## What it does
+## Qué hace
 
-**For players**
-- Browse free slots per field and duration, with discounts by day and time applied automatically
-- Book and pay a deposit through MercadoPago Checkout
-- Sign up with email/password or Google, and recover the password by email
-- See and cancel their own bookings, within the complex's cancellation rules
+**Para los jugadores**
+- Ver los turnos libres por cancha y duración, con descuentos por día y horario aplicados automáticamente
+- Reservar y pagar la seña con MercadoPago Checkout
+- Registrarse con email y contraseña o con Google, y recuperar la contraseña por email
+- Ver y cancelar sus propias reservas, según las reglas de cancelación del complejo
 
-**For the complex owner (admin)**
-- Daily schedule grid with the status of every booking
-- Manual bookings for phone or WhatsApp customers, including recurring weekly bookings
-- Manage field types, fields, prices per duration, opening hours and discount rules
-- Business rules: deposit %, minimum and maximum booking lead time, cancellation window
-- Connect their own MercadoPago account with one click (OAuth)
-- Metrics: bookings and revenue by payment method
+**Para el dueño del complejo (admin)**
+- Grilla diaria de horarios con el estado de cada reserva
+- Reservas manuales para clientes que llaman o escriben por WhatsApp, incluidas reservas fijas semanales
+- Gestión de tipos de cancha, canchas, precios por duración, horarios de apertura y reglas de descuento
+- Reglas de negocio: % de seña, anticipación mínima y máxima para reservar, plazo de cancelación
+- Conexión de su propia cuenta de MercadoPago con un clic (OAuth)
+- Métricas: reservas e ingresos por medio de pago
 
 ---
 
-## Technical highlights
+## Aspectos técnicos destacados
 
-### Multi-tenant SaaS on a single deployment
-One backend and one database serve every client. Each complex gets its **own PostgreSQL schema**. A middleware resolves the tenant from the request's domain and sets `search_path` for that request, so the data of one complex can't leak into another. Adding a new client needs no code changes: just a new schema, an environment variable and a domain. The full onboarding runbook (in Spanish) is in [docs/alta-de-tenant.md](docs/alta-de-tenant.md).
+### SaaS multi-tenant en un solo deploy
+Un solo backend y una sola base de datos atienden a todos los clientes. Cada complejo tiene su **propio schema de PostgreSQL**. Un middleware resuelve el tenant a partir del dominio del request y setea el `search_path` para ese request, así los datos de un complejo no pueden filtrarse a otro. Sumar un cliente nuevo no requiere cambios de código: alcanza con un schema nuevo, una variable de entorno y un dominio. La guía completa de alta está en [docs/alta-de-tenant.md](docs/alta-de-tenant.md).
 
-### A payment flow that holds up under real-world failures
-Online payments fail in messy ways: users close the tab, webhooks arrive late or twice, the gateway API times out. The reservation/payment flow is an explicit **state machine** (`PENDING → PROCESSING → PAID / CANCELLED / FAILED`) with:
-- **Idempotent webhooks**: duplicate notifications are detected and ignored.
-- **Lazy reconciliation**: payments stuck in `PROCESSING` past a TTL are checked against the gateway the next time they're read, so no background cron is needed.
-- **Atomic, race-safe updates**: conditional SQL updates (`WHERE status = 'PENDING'`) stop a webhook and a reconciliation from both confirming the same booking, and stop two concurrent retries from creating two checkouts.
-- **No double booking, guaranteed by the database**: a PostgreSQL `EXCLUDE USING gist` constraint rejects overlapping reservations on the same field, even if the application logic has a bug.
+### Un flujo de pagos que resiste las fallas del mundo real
+Los pagos online fallan de formas desprolijas: el usuario cierra la pestaña, los webhooks llegan tarde o duplicados, la API de la pasarela no responde. El flujo de reserva y pago es una **máquina de estados** explícita (`PENDING → PROCESSING → PAID / CANCELLED / FAILED`) con:
+- **Webhooks idempotentes**: las notificaciones duplicadas se detectan y se ignoran.
+- **Reconciliación lazy**: los pagos que quedan trabados en `PROCESSING` más allá de un TTL se consultan contra la pasarela la próxima vez que se leen, así que no hace falta un cron en segundo plano.
+- **Actualizaciones atómicas y a prueba de condiciones de carrera**: los updates SQL condicionales (`WHERE status = 'PENDING'`) evitan que un webhook y una reconciliación confirmen los dos la misma reserva, y que dos reintentos simultáneos creen dos checkouts.
+- **Sin reservas superpuestas, garantizado por la base de datos**: una constraint `EXCLUDE USING gist` de PostgreSQL rechaza reservas que se pisan en la misma cancha, aunque la lógica de la aplicación tenga un bug.
 
-Every transition, race condition and edge case is documented in [docs/payment-state-machine.md](docs/payment-state-machine.md).
+Cada transición, condición de carrera y caso borde está documentado en [docs/payment-state-machine.md](docs/payment-state-machine.md).
 
-### Gateway-agnostic payments
-MercadoPago sits behind an `IPaymentProvider` interface, and the provider translates its own statuses into a normalized enum. The booking flow never branches on a specific gateway. Adding Stripe or another provider means writing one implementation and registering it.
+### Pagos independientes de la pasarela
+MercadoPago está detrás de una interfaz `IPaymentProvider`, y cada proveedor traduce sus propios estados a un enum normalizado. El flujo de reservas nunca depende de una pasarela en particular. Sumar Stripe u otro proveedor es escribir una implementación y registrarla.
 
-### Security
-- JWT in **httpOnly cookies** (no tokens in `localStorage`), Google OAuth 2.0 via Passport.js
-- Role-based authorization (`BASIC` / `ADMIN`) on every admin endpoint
-- Each tenant's gateway credentials are **encrypted at rest with AES-256-GCM**
-- MercadoPago OAuth with a **signed `state`** parameter, plus automatic token refresh using a compare-and-swap, so two requests can't both consume a single-use refresh token
-- Webhook signature verification and a tenant check on every payment notification
+### Seguridad
+- JWT en **cookies httpOnly** (sin tokens en `localStorage`), Google OAuth 2.0 con Passport.js
+- Autorización por roles (`BASIC` / `ADMIN`) en todos los endpoints de administración
+- Las credenciales de pasarela de cada tenant se guardan **encriptadas con AES-256-GCM**
+- OAuth de MercadoPago con un parámetro **`state` firmado**, y refresh automático del token con compare-and-swap, para que dos requests no puedan consumir el mismo refresh token de un solo uso
+- Verificación de firma de los webhooks y chequeo del tenant en cada notificación de pago
 
-### Clean, layered architecture
+### Arquitectura en capas
 ```
-presentation/   Express routes + thin controllers
-domain/         Models and repository / provider interfaces (no implementation)
-repositories/   SQL implementations of those interfaces
-infrastructure/ DB connection, payment gateways, dependency-injection root
-middlewares/    Tenant resolution, per-request DB connection, authorization
+presentation/   Rutas de Express + controllers livianos
+domain/         Modelos e interfaces de repositorios / proveedores (sin implementación)
+repositories/   Implementaciones SQL de esas interfaces
+infrastructure/ Conexión a la base, pasarelas de pago, raíz de inyección de dependencias
+middlewares/    Resolución de tenant, conexión a la base por request, autorización
 ```
-Every database access goes through a repository interface, so business logic can be tested without a real database.
+Todo acceso a la base pasa por una interfaz de repositorio, así la lógica de negocio se puede testear sin una base real.
 
-### Testing
-More than 20 Jest test suites:
-- **Unit tests**: pricing and discounts, deposit calculation, booking validations (overlaps, lead time, past slots), payment state transitions, tenant resolution, authorization, OAuth `state` signing
-- **Integration tests against a real PostgreSQL database**, including **concurrency tests** that fire a webhook and a reconciliation at the same moment and check that the booking is confirmed exactly once
+### Tests
+Más de 20 suites de Jest:
+- **Tests unitarios**: precios y descuentos, cálculo de la seña, validaciones de reserva (superposiciones, anticipación, turnos pasados), transiciones de estado de pago, resolución de tenant, autorización, firma del `state` de OAuth
+- **Tests de integración contra una base PostgreSQL real**, incluidos **tests de concurrencia** que disparan un webhook y una reconciliación al mismo tiempo y verifican que la reserva se confirme una sola vez
 
-### Database migrations
-A small migration runner (`npm run migrate`) applies versioned SQL migrations to every tenant schema and records the applied ones in a `schema_migrations` table.
+### Migraciones de base de datos
+Un runner de migraciones propio (`npm run migrate`) aplica migraciones SQL versionadas en el schema de cada tenant y registra las aplicadas en una tabla `schema_migrations`.
 
 ---
 
-## Tech stack
+## Stack
 
 | | |
 |---|---|
 | Runtime | Node.js, TypeScript, Express 5 |
-| Database | PostgreSQL (`pg`, no ORM: hand-written SQL), hosted on Neon |
-| Auth | Passport.js (JWT, Local, Google OAuth 2.0), bcrypt |
-| Payments | MercadoPago SDK (Checkout Pro + OAuth) |
-| Email | Resend (password reset) |
-| Testing | Jest, ts-jest, Supertest, nock, MSW |
-| Deployment | Render |
+| Base de datos | PostgreSQL (`pg`, sin ORM: SQL escrito a mano), hosteada en Neon |
+| Autenticación | Passport.js (JWT, Local, Google OAuth 2.0), bcrypt |
+| Pagos | SDK de MercadoPago (Checkout Pro + OAuth) |
+| Email | Resend (recuperación de contraseña) |
+| Tests | Jest, ts-jest, Supertest, nock, MSW |
+| Deploy | Render |
 
 ---
 
-## Running locally
+## Correrlo en local
 
-**Requirements:** Node.js 20+, PostgreSQL 14+
+**Requisitos:** Node.js 20+, PostgreSQL 14+
 
 ```bash
 npm install
 
-# Create a .env with at least:
-#   DATABASE_URL, PORT, CORS_ORIGIN, ENCRYPTION_KEY (64 hex chars),
-#   TENANT_HOST_MAP (e.g. localhost=my_tenant),
+# Crear un .env con al menos:
+#   DATABASE_URL, PORT, CORS_ORIGIN, ENCRYPTION_KEY (64 caracteres hex),
+#   TENANT_HOST_MAP (ej. localhost=mi_tenant),
 #   GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET / GOOGLE_CALLBACK_URL
 
-# Create a tenant schema with all tables, indexes and seed data
-node src/config/dbinit.js my_tenant
+# Crear el schema de un tenant con todas las tablas, índices y datos iniciales
+node src/config/dbinit.js mi_tenant
 
-# Load the complex's profile and business rules
-npx ts-node src/config/setupTenantProfile.ts my_tenant "My Complex" "" "" "" \
+# Cargar el perfil y las reglas de negocio del complejo
+npx ts-node src/config/setupTenantProfile.ts mi_tenant "Mi Complejo" "" "" "" \
   "America/Argentina/Buenos_Aires" "http://localhost:5173" 60 30 24 50
 
-npm run dev          # API at http://localhost:3001
-npx jest --runInBand # run the test suite
+npm run dev          # API en http://localhost:3001
+npx jest --runInBand # correr los tests
 ```
 
 ---
 
-## Documentation
+## Documentación
 
-| Document | What it covers |
+| Documento | Qué cubre |
 |---|---|
-| [docs/payment-state-machine.md](docs/payment-state-machine.md) | How reservation and payment statuses move together: checkout creation, retries, webhooks, lazy reconciliation, and the idempotency guards that keep them consistent |
-| [docs/alta-de-tenant.md](docs/alta-de-tenant.md) | Runbook (Spanish) for onboarding a new client: DB schema, environment variables, domain, payment gateway, admin user, smoke test |
+| [docs/payment-state-machine.md](docs/payment-state-machine.md) | Cómo se mueven juntos los estados de reserva y de pago: creación del checkout, reintentos, webhooks, reconciliación lazy y los controles de idempotencia que los mantienen consistentes |
+| [docs/alta-de-tenant.md](docs/alta-de-tenant.md) | Guía para dar de alta un cliente nuevo: schema de la base, variables de entorno, dominio, pasarela de pago, usuario admin y prueba de punta a punta |
 
 ---
 
-## Author
+## Autor
 
-**Federico Rojo**. I designed and built this project end to end: product, data model, backend, frontend and deployment.
+**Federico Rojo**. Diseñé y desarrollé este proyecto de punta a punta: producto, modelo de datos, backend, frontend y deploy.
